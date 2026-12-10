@@ -28,6 +28,7 @@ secrets/
 
 # Generated exports, logs, build artifacts
 *.log
+!docs/phase0/logs/*.log
 *.pdf
 *.xlsx
 *.zip
