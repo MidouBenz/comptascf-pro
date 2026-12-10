@@ -1,0 +1,62 @@
+{
+  "project": "ComptaSCF Pro",
+  "phase": "Phase 0 - Baseline Audit & Stabilization Planning",
+  "baseline_date": "2026-12-10",
+  "git": {
+    "branch": "main",
+    "baseline_commit": "9deb22e07f8cee94ff50259b013b94b7dbe2c88f",
+    "baseline_tag": "phase0-baseline"
+  },
+  "environment": {
+    "os": "Windows",
+    "python": "3.12.0",
+    "packages": {
+      "PySide6": "6.12.1",
+      "openpyxl": "3.1.5",
+      "pytest": "9.2.0"
+    }
+  },
+  "preserved_live_database": {
+    "path": "data/compta_scf.db",
+    "backup_snapshot": "data/compta_scf.db.phase0_snapshot",
+    "bytes": 118784,
+    "sha256": "0f940aa83adcb56d289fa9d1a9596fe544e06d293df88a50e519c6af4086ffda",
+    "git_tracked": false
+  },
+  "source_files": [
+    {"path": ".gitignore", "bytes": 429, "lines": 38, "sha256": "5253593e1442bfd8859cf50fe52d615e280c86fd84b6608aa59d958e707ed3af"},
+    {"path": "README.md", "bytes": 2253, "lines": 22, "sha256": "f00299e0401dbfd75e46574683a22f9b70f7daf3181fe899b3d77ee2613ad631"},
+    {"path": "main.py", "bytes": 534, "lines": 26, "sha256": "9a24dcdacf1cec860a6dab950b4136c2c70295d9516afacc7ff11bdea5a1f430"},
+    {"path": "requirements.txt", "bytes": 45, "lines": 3, "sha256": "98fd9eeacf1ff7bb49344604b6ce0e4b4d0905291142040c750f0c77269e9046"},
+    {"path": "run_app.bat", "bytes": 59, "lines": 3, "sha256": "d3aa3844ef9fb41840c43a21957bc305f86ed3f1fc8cb3b17795d7b7ff36b644"},
+    {"path": "app/__init__.py", "bytes": 66, "lines": 1, "sha256": "31aec784e926c5b6860ae81af064f769f508b2e32ed256465ee4b027c70d55de"},
+    {"path": "app/accounting_engine.py", "bytes": 38366, "lines": 698, "sha256": "8c512031c8b7f58976c3f043b05111398d6ffc8171d4c7fcf15cc0c8727f7dd6"},
+    {"path": "app/database.py", "bytes": 29774, "lines": 747, "sha256": "8315e62ca5957e17bd596bc3f299f763b6e1b92ba0d04397084f626b815b4779"},
+    {"path": "app/exporters.py", "bytes": 6068, "lines": 194, "sha256": "993aa2c3c4fc84addb2606baa64f24b8609ac68095d01784f16e499ea539b1f4"},
+    {"path": "app/i18n.py", "bytes": 20313, "lines": 266, "sha256": "4232be18fcd20869b2d8f0a8913ee25b4aa38642f97e73e5a0ad89b9f633dc32"},
+    {"path": "app/importers.py", "bytes": 18538, "lines": 436, "sha256": "ce42765018944fee84f45229366571cb6542afbbb85bc03997baf69b1a8fab06"},
+    {"path": "app/scf_seed.py", "bytes": 36560, "lines": 420, "sha256": "b86f29e3c62039ad69786e68066b76a6d295b7bd1fdf847b127d1931aa96fd8c"},
+    {"path": "app/ui/__init__.py", "bytes": 44, "lines": 1, "sha256": "a1afc075062d8a36f3f3a03aafb1c54ef5441c5bc03f0e828c5cc3017b6a0fc8"},
+    {"path": "app/ui/accounts_view.py", "bytes": 21294, "lines": 521, "sha256": "19712efbadc47a61110f32dbfc3af05adb6fe6b685f9d609da94502d20493f6f"},
+    {"path": "app/ui/dashboard_view.py", "bytes": 21224, "lines": 542, "sha256": "7e211711c0335cd52acc66b899eccc1ff3173686ab60988e045693556baef944"},
+    {"path": "app/ui/dossiers_view.py", "bytes": 15402, "lines": 376, "sha256": "b75c9d50fbb415efa0d81fb0d1bf1dfb057aa52b951ea66dcc309ae72e9ca1e2"},
+    {"path": "app/ui/icons.py", "bytes": 4413, "lines": 64, "sha256": "e1b9f60d84733ccbf0f21602ac54b912e03e4f9d7babb2d84f3fb4483a0c468a"},
+    {"path": "app/ui/import_dialog.py", "bytes": 11500, "lines": 269, "sha256": "0b7ae0f0a272c5220bb12e9c46b61c64268d46cb9a7b8d3a4f53b9e74e6f56f4"},
+    {"path": "app/ui/journals_entry_view.py", "bytes": 33156, "lines": 800, "sha256": "ac960e4e02229a81d0d1b6a11eb83d3d8dd1a24c2870587f95a86ca1500105e8"},
+    {"path": "app/ui/main_window.py", "bytes": 15534, "lines": 411, "sha256": "c8882d5fec4e93b530dc484161f7be79c3e6118064dd148721e2166b700600e2"},
+    {"path": "app/ui/reports_view.py", "bytes": 20529, "lines": 546, "sha256": "6c53c26d0ce5ebd9ecd5dcae90287f14d41aebdd7eabedf6757a05b6b114fc8b"},
+    {"path": "app/ui/statements_view.py", "bytes": 24242, "lines": 617, "sha256": "46304c88dd343fdd6ad3ae1b6b57d3d4ee4e2dd04c2b120bd25453e0341b94b2"},
+    {"path": "app/ui/styles.py", "bytes": 7760, "lines": 343, "sha256": "8549bfdc4516e51739292b2fa87d82574324fdf27bef28839f1f7842d25ec454"},
+    {"path": "tests/__init__.py", "bytes": 0, "lines": 0, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+    {"path": "tests/test_accounting_engine.py", "bytes": 9147, "lines": 265, "sha256": "90fe2eb66a4334284c336adfb27a0dfa866dac0a183037075812b08f3bbec9e5"},
+    {"path": "tests/test_phase0_diagnostics.py", "bytes": 14823, "lines": 396, "sha256": "2b38cdea22ae3f51f6ecfa35e7384df6abcfc5e63d72f74a9f343cd214398b4c"}
+  ],
+  "baseline_test_results": {
+    "command": ".venv/Scripts/python.exe -m pytest -v -rx",
+    "total": 24,
+    "passed": 9,
+    "xfailed": 15,
+    "failed": 0,
+    "skipped": 0
+  }
+}
