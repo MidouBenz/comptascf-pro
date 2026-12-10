@@ -1,0 +1,747 @@
+"""SQLite database layer and CRUD operations for ComptaSCF Pro."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
+
+
+class AccountingValidationError(ValueError):
+    """Raised when an accounting rule or constraint is violated."""
+
+
+class Database:
+    """SQLite persistence layer for companies, fiscal years, accounts, tiers, journals, and entries."""
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        if db_path is None:
+            base_dir = Path(__file__).resolve().parent.parent / "data"
+            base_dir.mkdir(parents=True, exist_ok=True)
+            db_path = base_dir / "compta_scf.db"
+        elif str(db_path) != ":memory:":
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = str(db_path)
+        self.conn = sqlite3.connect(self.db_path)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON;")
+        self._init_schema()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def _init_schema(self) -> None:
+        cur = self.conn.cursor()
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS companies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                nif TEXT DEFAULT '',
+                nis TEXT DEFAULT '',
+                rc TEXT DEFAULT '',
+                ai TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                activity TEXT DEFAULT '',
+                currency TEXT DEFAULT 'DZD',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE TABLE IF NOT EXISTS fiscal_years (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                year_label TEXT NOT NULL,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                is_closed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, year_label)
+            );
+
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                code TEXT NOT NULL,
+                label_ar TEXT NOT NULL DEFAULT '',
+                label_fr TEXT NOT NULL DEFAULT '',
+                label_en TEXT NOT NULL DEFAULT '',
+                class_num INTEGER NOT NULL,
+                parent_code TEXT DEFAULT '',
+                account_type TEXT NOT NULL DEFAULT 'detail',
+                normal_side TEXT NOT NULL DEFAULT 'D',
+                is_tiers_required INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                UNIQUE(company_id, code)
+            );
+
+            CREATE TABLE IF NOT EXISTS tiers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                tiers_type TEXT NOT NULL DEFAULT 'client',
+                nif TEXT DEFAULT '',
+                rc TEXT DEFAULT '',
+                phone TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                account_code TEXT NOT NULL DEFAULT '411',
+                UNIQUE(company_id, code)
+            );
+
+            CREATE TABLE IF NOT EXISTS journals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                code TEXT NOT NULL,
+                name_ar TEXT NOT NULL DEFAULT '',
+                name_fr TEXT NOT NULL DEFAULT '',
+                name_en TEXT NOT NULL DEFAULT '',
+                journal_type TEXT NOT NULL DEFAULT 'general',
+                counterpart_account TEXT DEFAULT '',
+                UNIQUE(company_id, code)
+            );
+
+            CREATE TABLE IF NOT EXISTS entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+                fiscal_year_id INTEGER NOT NULL REFERENCES fiscal_years(id) ON DELETE CASCADE,
+                journal_id INTEGER NOT NULL REFERENCES journals(id),
+                entry_number TEXT NOT NULL,
+                entry_date TEXT NOT NULL,
+                reference TEXT DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'validated',
+                total_debit REAL NOT NULL DEFAULT 0.0,
+                total_credit REAL NOT NULL DEFAULT 0.0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(fiscal_year_id, entry_number)
+            );
+
+            CREATE TABLE IF NOT EXISTS entry_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+                line_no INTEGER NOT NULL,
+                account_code TEXT NOT NULL,
+                tiers_id INTEGER REFERENCES tiers(id) ON DELETE SET NULL,
+                label TEXT NOT NULL DEFAULT '',
+                debit REAL NOT NULL DEFAULT 0.0,
+                credit REAL NOT NULL DEFAULT 0.0
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_accounts_company_code ON accounts(company_id, code);
+            CREATE INDEX IF NOT EXISTS idx_entries_fy_date ON entries(fiscal_year_id, entry_date);
+            CREATE INDEX IF NOT EXISTS idx_lines_entry ON entry_lines(entry_id);
+            CREATE INDEX IF NOT EXISTS idx_lines_account ON entry_lines(account_code);
+            """
+        )
+        self.conn.commit()
+
+    def ensure_initial_data(self) -> tuple[int, int]:
+        """Ensure at least one demo dossier exists on first launch."""
+        companies = self.get_companies()
+        if not companies:
+            company_id, fy_id = seed_demo_data(self)
+            self.set_setting("language", "ar")
+            self.set_setting("active_company_id", str(company_id))
+            self.set_setting("active_fiscal_year_id", str(fy_id))
+            return company_id, fy_id
+        c_id = int(self.get_setting("active_company_id") or companies[0]["id"])
+        fys = self.get_fiscal_years(c_id)
+        if not fys:
+            c_id = companies[0]["id"]
+            fys = self.get_fiscal_years(c_id)
+        fy_id = int(self.get_setting("active_fiscal_year_id") or (fys[0]["id"] if fys else 0))
+        return c_id, fy_id
+
+    # --- Settings ---
+    def get_setting(self, key: str, default: str = "") -> str:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+        self.conn.commit()
+
+    # --- Companies ---
+    def get_companies(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM companies ORDER BY id ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_company(self, company_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
+        return dict(row) if row else None
+
+    def create_company(
+        self,
+        code: str,
+        name: str,
+        nif: str = "",
+        nis: str = "",
+        rc: str = "",
+        ai: str = "",
+        address: str = "",
+        activity: str = "",
+        currency: str = "DZD",
+    ) -> int:
+        cur = self.conn.execute(
+            """
+            INSERT INTO companies(code, name, nif, nis, rc, ai, address, activity, currency)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (code.strip().upper(), name.strip(), nif, nis, rc, ai, address, activity, currency or "DZD"),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def update_company(self, company_id: int, **fields: Any) -> None:
+        allowed = {"code", "name", "nif", "nis", "rc", "ai", "address", "activity", "currency"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return
+        if "code" in updates:
+            updates["code"] = str(updates["code"]).strip().upper()
+        cols = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [company_id]
+        self.conn.execute(f"UPDATE companies SET {cols} WHERE id = ?", vals)
+        self.conn.commit()
+
+    def delete_company(self, company_id: int) -> None:
+        self.conn.execute("DELETE FROM companies WHERE id = ?", (company_id,))
+        self.conn.commit()
+
+    # --- Fiscal Years ---
+    def get_fiscal_years(self, company_id: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM fiscal_years WHERE company_id = ? ORDER BY start_date DESC",
+            (company_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_fiscal_year(self, fy_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM fiscal_years WHERE id = ?", (fy_id,)).fetchone()
+        return dict(row) if row else None
+
+    def create_fiscal_year(
+        self,
+        company_id: int,
+        year_label: str,
+        start_date: str,
+        end_date: str,
+    ) -> int:
+        cur = self.conn.execute(
+            """
+            INSERT INTO fiscal_years(company_id, year_label, start_date, end_date, is_closed)
+            VALUES(?, ?, ?, ?, 0)
+            """,
+            (company_id, year_label.strip(), start_date, end_date),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def set_fiscal_year_closed(self, fy_id: int, is_closed: bool) -> None:
+        self.conn.execute("UPDATE fiscal_years SET is_closed = ? WHERE id = ?", (1 if is_closed else 0, fy_id))
+        self.conn.commit()
+
+    # --- SCF Accounts ---
+    def seed_scf_accounts(self, company_id: int) -> int:
+        """Insert Algerian SCF accounts if not already present. Returns number inserted."""
+        count = 0
+        for row in SCF_ACCOUNTS:
+            code = row[0]
+            exists = self.conn.execute(
+                "SELECT 1 FROM accounts WHERE company_id = ? AND code = ?",
+                (company_id, code),
+            ).fetchone()
+            if not exists:
+                self.conn.execute(
+                    """
+                    INSERT INTO accounts(
+                        company_id, code, label_ar, label_fr, label_en,
+                        class_num, parent_code, account_type, normal_side, is_tiers_required
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (company_id, *row),
+                )
+                count += 1
+        self.conn.commit()
+        return count
+
+    def get_accounts(
+        self,
+        company_id: int,
+        class_num: int | None = None,
+        only_detail: bool = False,
+        search: str = "",
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM accounts WHERE company_id = ?"
+        params: list[Any] = [company_id]
+        if class_num is not None:
+            query += " AND class_num = ?"
+            params.append(class_num)
+        if only_detail:
+            query += " AND account_type = 'detail' AND is_active = 1"
+        if search.strip():
+            s = f"%{search.strip()}%"
+            query += " AND (code LIKE ? OR label_ar LIKE ? OR label_fr LIKE ? OR label_en LIKE ?)"
+            params.extend([s, s, s, s])
+        query += " ORDER BY code ASC"
+        rows = self.conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_account(self, company_id: int, code: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM accounts WHERE company_id = ? AND code = ?",
+            (company_id, code.strip()),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_account(
+        self,
+        company_id: int,
+        code: str,
+        label_ar: str,
+        label_fr: str,
+        label_en: str,
+        account_type: str = "detail",
+        normal_side: str = "D",
+        parent_code: str = "",
+        is_tiers_required: int = 0,
+        is_active: int = 1,
+    ) -> None:
+        code = code.strip()
+        if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
+            raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
+        class_num = int(code[0])
+        self.conn.execute(
+            """
+            INSERT INTO accounts(
+                company_id, code, label_ar, label_fr, label_en,
+                class_num, parent_code, account_type, normal_side, is_tiers_required, is_active
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, code) DO UPDATE SET
+                label_ar=excluded.label_ar,
+                label_fr=excluded.label_fr,
+                label_en=excluded.label_en,
+                class_num=excluded.class_num,
+                parent_code=excluded.parent_code,
+                account_type=excluded.account_type,
+                normal_side=excluded.normal_side,
+                is_tiers_required=excluded.is_tiers_required,
+                is_active=excluded.is_active
+            """,
+            (
+                company_id,
+                code,
+                label_ar.strip(),
+                label_fr.strip(),
+                label_en.strip(),
+                class_num,
+                parent_code.strip(),
+                account_type,
+                normal_side,
+                int(is_tiers_required),
+                int(is_active),
+            ),
+        )
+        self.conn.commit()
+
+    def delete_account(self, company_id: int, code: str) -> None:
+        used = self.conn.execute(
+            """
+            SELECT 1 FROM entry_lines el
+            JOIN entries e ON e.id = el.entry_id
+            WHERE e.company_id = ? AND el.account_code = ?
+            LIMIT 1
+            """,
+            (company_id, code),
+        ).fetchone()
+        if used:
+            raise AccountingValidationError(f"Account {code} is used in existing entries and cannot be deleted.")
+        self.conn.execute("DELETE FROM accounts WHERE company_id = ? AND code = ?", (company_id, code))
+        self.conn.commit()
+
+    # --- Tiers ---
+    def get_tiers(self, company_id: int, tiers_type: str | None = None, search: str = "") -> list[dict[str, Any]]:
+        query = "SELECT * FROM tiers WHERE company_id = ?"
+        params: list[Any] = [company_id]
+        if tiers_type:
+            query += " AND tiers_type = ?"
+            params.append(tiers_type)
+        if search.strip():
+            s = f"%{search.strip()}%"
+            query += " AND (code LIKE ? OR name LIKE ? OR nif LIKE ?)"
+            params.extend([s, s, s])
+        query += " ORDER BY code ASC"
+        return [dict(r) for r in self.conn.execute(query, params).fetchall()]
+
+    def create_tiers(
+        self,
+        company_id: int,
+        code: str,
+        name: str,
+        tiers_type: str = "client",
+        nif: str = "",
+        rc: str = "",
+        phone: str = "",
+        address: str = "",
+        account_code: str = "411",
+    ) -> int:
+        cur = self.conn.execute(
+            """
+            INSERT INTO tiers(company_id, code, name, tiers_type, nif, rc, phone, address, account_code)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (company_id, code.strip().upper(), name.strip(), tiers_type, nif, rc, phone, address, account_code.strip()),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def update_tiers(self, tiers_id: int, **fields: Any) -> None:
+        allowed = {"code", "name", "tiers_type", "nif", "rc", "phone", "address", "account_code"}
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return
+        cols = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values()) + [tiers_id]
+        self.conn.execute(f"UPDATE tiers SET {cols} WHERE id = ?", vals)
+        self.conn.commit()
+
+    def upsert_tiers(
+        self,
+        company_id: int,
+        code: str,
+        name: str,
+        tiers_type: str = "client",
+        nif: str = "",
+        rc: str = "",
+        phone: str = "",
+        address: str = "",
+        account_code: str = "411",
+    ) -> int:
+        code = code.strip().upper()
+        if not code or not name.strip():
+            raise AccountingValidationError("Third party code and name are required.")
+        self.conn.execute(
+            """
+            INSERT INTO tiers(company_id, code, name, tiers_type, nif, rc, phone, address, account_code)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, code) DO UPDATE SET
+                name=excluded.name,
+                tiers_type=excluded.tiers_type,
+                nif=excluded.nif,
+                rc=excluded.rc,
+                phone=excluded.phone,
+                address=excluded.address,
+                account_code=excluded.account_code
+            """,
+            (company_id, code, name.strip(), tiers_type, nif.strip(), rc.strip(), phone.strip(), address.strip(), account_code.strip() or "411"),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT id FROM tiers WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
+        return int(row["id"])
+
+    def delete_tiers(self, tiers_id: int) -> None:
+        used = self.conn.execute("SELECT 1 FROM entry_lines WHERE tiers_id = ? LIMIT 1", (tiers_id,)).fetchone()
+        if used:
+            raise AccountingValidationError("Third party is referenced in journal entries and cannot be deleted.")
+        self.conn.execute("DELETE FROM tiers WHERE id = ?", (tiers_id,))
+        self.conn.commit()
+
+    # --- Journals ---
+    def seed_default_journals(self, company_id: int) -> None:
+        for j in DEFAULT_JOURNALS:
+            exists = self.conn.execute(
+                "SELECT 1 FROM journals WHERE company_id = ? AND code = ?",
+                (company_id, j[0]),
+            ).fetchone()
+            if not exists:
+                self.conn.execute(
+                    """
+                    INSERT INTO journals(company_id, code, name_ar, name_fr, name_en, journal_type, counterpart_account)
+                    VALUES(?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (company_id, *j),
+                )
+        self.conn.commit()
+
+    def get_journals(self, company_id: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM journals WHERE company_id = ? ORDER BY code ASC", (company_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_journal(self, journal_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM journals WHERE id = ?", (journal_id,)).fetchone()
+        return dict(row) if row else None
+
+    def upsert_journal(
+        self,
+        company_id: int,
+        code: str,
+        name_ar: str,
+        name_fr: str,
+        name_en: str,
+        journal_type: str = "general",
+        counterpart_account: str = "",
+    ) -> int:
+        code = code.strip().upper()
+        self.conn.execute(
+            """
+            INSERT INTO journals(company_id, code, name_ar, name_fr, name_en, journal_type, counterpart_account)
+            VALUES(?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(company_id, code) DO UPDATE SET
+                name_ar=excluded.name_ar,
+                name_fr=excluded.name_fr,
+                name_en=excluded.name_en,
+                journal_type=excluded.journal_type,
+                counterpart_account=excluded.counterpart_account
+            """,
+            (company_id, code, name_ar, name_fr, name_en, journal_type, counterpart_account),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT id FROM journals WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
+        return int(row["id"])
+
+    def delete_journal(self, journal_id: int) -> None:
+        used = self.conn.execute("SELECT 1 FROM entries WHERE journal_id = ? LIMIT 1", (journal_id,)).fetchone()
+        if used:
+            raise AccountingValidationError("Journal contains entries and cannot be deleted.")
+        self.conn.execute("DELETE FROM journals WHERE id = ?", (journal_id,))
+        self.conn.commit()
+
+    # --- Entries & Lines ---
+    def _next_entry_number(self, fiscal_year_id: int, journal_code: str, year_label: str) -> str:
+        prefix = f"{journal_code}-{year_label}-"
+        rows = self.conn.execute(
+            "SELECT entry_number FROM entries WHERE fiscal_year_id = ? AND entry_number LIKE ?",
+            (fiscal_year_id, f"{prefix}%"),
+        ).fetchall()
+        max_seq = 0
+        for r in rows:
+            tail = r["entry_number"][len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+        return f"{prefix}{max_seq + 1:04d}"
+
+    def save_entry(
+        self,
+        company_id: int,
+        fiscal_year_id: int,
+        journal_id: int,
+        entry_date: str,
+        reference: str,
+        description: str,
+        lines: list[dict[str, Any]],
+        status: str = "validated",
+        entry_id: int | None = None,
+    ) -> int:
+        fy = self.get_fiscal_year(fiscal_year_id)
+        if not fy or fy["company_id"] != company_id:
+            raise AccountingValidationError("Invalid fiscal year.")
+        if fy["is_closed"]:
+            raise AccountingValidationError("err_closed_year")
+        if not (fy["start_date"] <= entry_date <= fy["end_date"]):
+            raise AccountingValidationError("err_date_range")
+
+        journal = self.get_journal(journal_id)
+        if not journal or journal["company_id"] != company_id:
+            raise AccountingValidationError("Invalid journal.")
+
+        clean_lines: list[dict[str, Any]] = []
+        total_debit = 0.0
+        total_credit = 0.0
+
+        valid_accounts = {
+            a["code"]: a
+            for a in self.get_accounts(company_id, only_detail=True)
+        }
+
+        for idx, line in enumerate(lines, start=1):
+            code = str(line.get("account_code", "")).strip()
+            debit = round(float(line.get("debit") or 0.0), 2)
+            credit = round(float(line.get("credit") or 0.0), 2)
+            if debit < 0 or credit < 0:
+                raise AccountingValidationError("Debit and credit amounts must be non-negative.")
+            if debit == 0.0 and credit == 0.0:
+                continue
+            if debit > 0 and credit > 0:
+                raise AccountingValidationError("A line cannot have both Debit and Credit > 0.")
+            if code not in valid_accounts:
+                raise AccountingValidationError(f"err_account_invalid:{code}")
+            clean_lines.append(
+                {
+                    "line_no": len(clean_lines) + 1,
+                    "account_code": code,
+                    "tiers_id": line.get("tiers_id") or None,
+                    "label": str(line.get("label") or description or "").strip(),
+                    "debit": debit,
+                    "credit": credit,
+                }
+            )
+            total_debit = round(total_debit + debit, 2)
+            total_credit = round(total_credit + credit, 2)
+
+        if len(clean_lines) < 2:
+            raise AccountingValidationError("err_min_lines")
+        if abs(total_debit - total_credit) >= 0.005:
+            raise AccountingValidationError("err_unbalanced")
+
+        if entry_id is None:
+            entry_number = self._next_entry_number(fiscal_year_id, journal["code"], fy["year_label"])
+            cur = self.conn.execute(
+                """
+                INSERT INTO entries(
+                    company_id, fiscal_year_id, journal_id, entry_number,
+                    entry_date, reference, description, status, total_debit, total_credit
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    company_id,
+                    fiscal_year_id,
+                    journal_id,
+                    entry_number,
+                    entry_date,
+                    reference.strip(),
+                    description.strip(),
+                    status,
+                    total_debit,
+                    total_credit,
+                ),
+            )
+            entry_id = int(cur.lastrowid)
+        else:
+            existing = self.get_entry(entry_id)
+            if not existing:
+                raise AccountingValidationError("Entry not found.")
+            self.conn.execute(
+                """
+                UPDATE entries SET
+                    journal_id = ?, entry_date = ?, reference = ?, description = ?,
+                    status = ?, total_debit = ?, total_credit = ?
+                WHERE id = ?
+                """,
+                (
+                    journal_id,
+                    entry_date,
+                    reference.strip(),
+                    description.strip(),
+                    status,
+                    total_debit,
+                    total_credit,
+                    entry_id,
+                ),
+            )
+            self.conn.execute("DELETE FROM entry_lines WHERE entry_id = ?", (entry_id,))
+
+        for ln in clean_lines:
+            self.conn.execute(
+                """
+                INSERT INTO entry_lines(entry_id, line_no, account_code, tiers_id, label, debit, credit)
+                VALUES(?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    ln["line_no"],
+                    ln["account_code"],
+                    ln["tiers_id"],
+                    ln["label"],
+                    ln["debit"],
+                    ln["credit"],
+                ),
+            )
+        self.conn.commit()
+        return entry_id
+
+    def get_entries(
+        self,
+        fiscal_year_id: int,
+        journal_id: int | None = None,
+        status: str | None = None,
+        search: str = "",
+        from_date: str = "",
+        to_date: str = "",
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT e.*, j.code AS journal_code, j.name_ar AS journal_name_ar,
+                   j.name_fr AS journal_name_fr, j.name_en AS journal_name_en,
+                   j.journal_type
+            FROM entries e
+            JOIN journals j ON j.id = e.journal_id
+            WHERE e.fiscal_year_id = ?
+        """
+        params: list[Any] = [fiscal_year_id]
+        if journal_id is not None:
+            query += " AND e.journal_id = ?"
+            params.append(journal_id)
+        if status:
+            query += " AND e.status = ?"
+            params.append(status)
+        if from_date:
+            query += " AND e.entry_date >= ?"
+            params.append(from_date)
+        if to_date:
+            query += " AND e.entry_date <= ?"
+            params.append(to_date)
+        if search.strip():
+            s = f"%{search.strip()}%"
+            query += " AND (e.entry_number LIKE ? OR e.reference LIKE ? OR e.description LIKE ?)"
+            params.extend([s, s, s])
+        query += " ORDER BY e.entry_date DESC, e.id DESC"
+        return [dict(r) for r in self.conn.execute(query, params).fetchall()]
+
+    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            """
+            SELECT e.*, j.code AS journal_code, j.name_ar AS journal_name_ar,
+                   j.name_fr AS journal_name_fr, j.name_en AS journal_name_en
+            FROM entries e
+            JOIN journals j ON j.id = e.journal_id
+            WHERE e.id = ?
+            """,
+            (entry_id,),
+        ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        lines = self.conn.execute(
+            """
+            SELECT el.*, a.label_ar, a.label_fr, a.label_en,
+                   t.code AS tiers_code, t.name AS tiers_name
+            FROM entry_lines el
+            LEFT JOIN accounts a ON a.company_id = ? AND a.code = el.account_code
+            LEFT JOIN tiers t ON t.id = el.tiers_id
+            WHERE el.entry_id = ?
+            ORDER BY el.line_no ASC
+            """,
+            (data["company_id"], entry_id),
+        ).fetchall()
+        data["lines"] = [dict(l) for l in lines]
+        return data
+
+    def validate_entry(self, entry_id: int) -> None:
+        entry = self.get_entry(entry_id)
+        if not entry:
+            raise AccountingValidationError("Entry not found.")
+        fy = self.get_fiscal_year(entry["fiscal_year_id"])
+        if fy and fy["is_closed"]:
+            raise AccountingValidationError("err_closed_year")
+        self.conn.execute("UPDATE entries SET status = 'validated' WHERE id = ?", (entry_id,))
+        self.conn.commit()
+
+    def delete_entry(self, entry_id: int) -> None:
+        entry = self.get_entry(entry_id)
+        if not entry:
+            return
+        fy = self.get_fiscal_year(entry["fiscal_year_id"])
+        if fy and fy["is_closed"]:
+            raise AccountingValidationError("err_closed_year")
+        self.conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+        self.conn.commit()

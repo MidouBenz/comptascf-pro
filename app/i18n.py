@@ -1,0 +1,266 @@
+"""Trilingual internationalization (Arabic, French, English) and formatting helpers."""
+
+from __future__ import annotations
+
+LANGUAGES = {
+    "ar": "العربية",
+    "fr": "Français",
+    "en": "English",
+}
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "app_title": {
+        "ar": "محاسب برو — النظام المحاسبي المالي (SCF)",
+        "fr": "ComptaSCF Pro — Comptabilité Générale (SCF)",
+        "en": "ComptaSCF Pro — General Accounting (SCF)",
+    },
+    "subtitle": {
+        "ar": "برنامج محاسبة مكتبي متكامل",
+        "fr": "Logiciel de comptabilité générale",
+        "en": "Desktop General Accounting Suite",
+    },
+    # Navigation
+    "nav_dashboard": {"ar": "لوحة التحكم", "fr": "Tableau de bord", "en": "Dashboard"},
+    "nav_dossiers": {"ar": "الملفات والسنوات", "fr": "Dossiers & Exercices", "en": "Companies & Years"},
+    "nav_accounts": {"ar": "المخطط المحاسبي", "fr": "Plan Comptable", "en": "Chart of Accounts"},
+    "nav_tiers": {"ar": "المتعاملون (الزبائن/الموردون)", "fr": "Tiers & Auxiliaires", "en": "Third Parties (AR/AP)"},
+    "nav_entries": {"ar": "إدخال القيود", "fr": "Saisie d'écritures", "en": "Journal Entries"},
+    "nav_journals": {"ar": "اليوميات", "fr": "Journaux", "en": "Journals"},
+    "nav_ledger": {"ar": "دفتر الأستاذ", "fr": "Grand Livre", "en": "General Ledger"},
+    "nav_balance": {"ar": "ميزان المراجعة", "fr": "Balance Générale", "en": "Trial Balance"},
+    "nav_bilan": {"ar": "الميزانية (Bilan)", "fr": "Bilan (Actif/Passif)", "en": "Balance Sheet"},
+    "nav_tcr": {"ar": "حساب النتائج (TCR)", "fr": "Compte de Résultats (TCR)", "en": "Income Statement (TCR)"},
+    "nav_g50": {"ar": "التصريح الجبائي G50", "fr": "Déclaration G50 / TVA", "en": "Tax Return G50 / VAT"},
+    # Common actions
+    "language": {"ar": "اللغة", "fr": "Langue", "en": "Language"},
+    "theme_dark": {"ar": "الوضع الداكن", "fr": "Mode sombre", "en": "Dark Mode"},
+    "theme_light": {"ar": "الوضع الفاتح", "fr": "Mode clair", "en": "Light Mode"},
+    "sec_general": {"ar": "عام", "fr": "GÉNÉRAL", "en": "GENERAL"},
+    "sec_accounting": {"ar": "المحاسبة والقيود", "fr": "COMPTABILITÉ", "en": "ACCOUNTING"},
+    "sec_reports": {"ar": "التقارير والقوائم", "fr": "ÉTATS & RAPPORTS", "en": "REPORTS & STATEMENTS"},
+    "chart_perf": {"ar": "الأداء المالي (المداخيل / المصاريف / النتيجة)", "fr": "Performance Financière (Produits / Charges / Résultat)", "en": "Financial Performance (Revenue / Expenses / Net)"},
+    "chart_classes": {"ar": "توزيع الأرصدة حسب الأصناف (1-7)", "fr": "Répartition par Classe SCF (1-7)", "en": "SCF Class Breakdown (1-7)"},
+    "active_dossier": {"ar": "الملف النشط", "fr": "Dossier actif", "en": "Active Company"},
+    "active_year": {"ar": "السنة المالية", "fr": "Exercice", "en": "Fiscal Year"},
+    "search": {"ar": "بحث...", "fr": "Rechercher...", "en": "Search..."},
+    "add": {"ar": "إضافة", "fr": "Ajouter", "en": "Add"},
+    "new": {"ar": "جديد", "fr": "Nouveau", "en": "New"},
+    "edit": {"ar": "تعديل", "fr": "Modifier", "en": "Edit"},
+    "save": {"ar": "حفظ", "fr": "Enregistrer", "en": "Save"},
+    "delete": {"ar": "حذف", "fr": "Supprimer", "en": "Delete"},
+    "cancel": {"ar": "إلغاء", "fr": "Annuler", "en": "Cancel"},
+    "refresh": {"ar": "تحديث", "fr": "Actualiser", "en": "Refresh"},
+    "filter": {"ar": "تصفية", "fr": "Filtrer", "en": "Filter"},
+    "export_pdf": {"ar": "تصدير PDF", "fr": "Exporter PDF", "en": "Export PDF"},
+    "export_excel": {"ar": "تصدير Excel", "fr": "Exporter Excel", "en": "Export Excel"},
+    "import_excel": {"ar": "استيراد من Excel", "fr": "Importer Excel", "en": "Import Excel"},
+    "download_template": {"ar": "تنزيل نموذج Excel", "fr": "Télécharger Modèle", "en": "Download Template"},
+    "choose_file": {"ar": "اختيار ملف Excel", "fr": "Choisir fichier Excel", "en": "Choose Excel File"},
+    "preview": {"ar": "معاينة البيانات", "fr": "Aperçu des données", "en": "Data Preview"},
+    "confirm_import": {"ar": "تأكيد الاستيراد", "fr": "Confirmer l'import", "en": "Confirm Import"},
+    "import_success": {"ar": "تم الاستيراد بنجاح:", "fr": "Importé avec succès :", "en": "Imported successfully:"},
+    "rows_loaded": {"ar": "عدد الأسطر المقروءة", "fr": "Lignes chargées", "en": "Rows loaded"},
+    "default_journal": {"ar": "اليومية الافتراضية", "fr": "Journal par défaut", "en": "Default Journal"},
+    "status_on_import": {"ar": "حالة القيود", "fr": "Statut à l'import", "en": "Import Status"},
+    "close": {"ar": "إغلاق", "fr": "Fermer", "en": "Close"},
+    "confirm": {"ar": "تأكيد", "fr": "Confirmer", "en": "Confirm"},
+    "warning": {"ar": "تنبيه", "fr": "Avertissement", "en": "Warning"},
+    "error": {"ar": "خطأ", "fr": "Erreur", "en": "Error"},
+    "success": {"ar": "نجاح", "fr": "Succès", "en": "Success"},
+    "info": {"ar": "معلومة", "fr": "Information", "en": "Information"},
+    "yes": {"ar": "نعم", "fr": "Oui", "en": "Yes"},
+    "no": {"ar": "لا", "fr": "Non", "en": "No"},
+    "all": {"ar": "الكل", "fr": "Tous", "en": "All"},
+    "status": {"ar": "الحالة", "fr": "Statut", "en": "Status"},
+    "actions": {"ar": "إجراءات", "fr": "Actions", "en": "Actions"},
+    "currency_unit": {"ar": "دج", "fr": "DA", "en": "DZD"},
+    # Dashboard
+    "kpi_total_actif": {"ar": "إجمالي الأصول", "fr": "Total Actif", "en": "Total Assets"},
+    "kpi_revenue": {"ar": "رقم الأعمال (الصنف 7)", "fr": "Produits (Classe 7)", "en": "Revenue (Class 7)"},
+    "kpi_expenses": {"ar": "الأعباء (الصنف 6)", "fr": "Charges (Classe 6)", "en": "Expenses (Class 6)"},
+    "kpi_net_result": {"ar": "النتيجة الصافية", "fr": "Résultat Net", "en": "Net Income"},
+    "kpi_treasury": {"ar": "الخزينة (البنك + الصندوق)", "fr": "Trésorerie (512+53)", "en": "Cash & Bank"},
+    "kpi_entries_count": {"ar": "عدد القيود", "fr": "Écritures saisies", "en": "Journal Entries"},
+    "recent_entries": {"ar": "آخر القيود المحاسبية", "fr": "Dernières écritures", "en": "Recent Journal Entries"},
+    "quick_actions": {"ar": "اختصارات سريعة", "fr": "Actions rapides", "en": "Quick Actions"},
+    "class_summary": {"ar": "ملخص الأصناف المحاسبية", "fr": "Synthèse par classe", "en": "Summary by Class"},
+    # Dossiers & Fiscal Years
+    "companies": {"ar": "ملفات المؤسسات", "fr": "Dossiers Entreprises", "en": "Companies"},
+    "fiscal_years": {"ar": "السنوات المالية", "fr": "Exercices Comptables", "en": "Fiscal Years"},
+    "company_code": {"ar": "الرمز", "fr": "Code", "en": "Code"},
+    "company_name": {"ar": "اسم المؤسسة", "fr": "Raison sociale", "en": "Company Name"},
+    "nif": {"ar": "الرقم الجبائي (NIF)", "fr": "NIF", "en": "Tax ID (NIF)"},
+    "nis": {"ar": "رقم الإحصاء (NIS)", "fr": "NIS", "en": "Stat ID (NIS)"},
+    "rc": {"ar": "السجل التجاري (RC)", "fr": "Registre Commerce", "en": "Trade Reg (RC)"},
+    "ai": {"ar": "مادة الضريبة (AI)", "fr": "Article Imposition", "en": "Tax Article (AI)"},
+    "address": {"ar": "العنوان", "fr": "Adresse", "en": "Address"},
+    "activity": {"ar": "النشاط", "fr": "Activité", "en": "Business Activity"},
+    "currency": {"ar": "العملة", "fr": "Devise", "en": "Currency"},
+    "year_label": {"ar": "السنة", "fr": "Exercice", "en": "Year"},
+    "start_date": {"ar": "تاريخ البداية", "fr": "Date début", "en": "Start Date"},
+    "end_date": {"ar": "تاريخ النهاية", "fr": "Date fin", "en": "End Date"},
+    "closed": {"ar": "مغلقة", "fr": "Clôturé", "en": "Closed"},
+    "open": {"ar": "مفتوحة", "fr": "Ouvert", "en": "Open"},
+    "activate_dossier": {"ar": "تفعيل الملف والسنة", "fr": "Activer ce dossier", "en": "Set Active"},
+    "close_year": {"ar": "إغلاق السنة وترحيل الأرصدة", "fr": "Clôturer & Générer À-nouveaux", "en": "Close Year & Roll Over"},
+    "close_year_confirm": {
+        "ar": "سيتم إغلاق السنة المالية الحالية وإنشاء السنة الموالية مع ترحيل أرصدة الأصول والخصوم (1-5) والنتيجة (120/129) في يومية الأرصدة الافتتاحية (AN). هل تريد المتابعة؟",
+        "fr": "L'exercice courant sera clôturé et l'exercice suivant sera créé avec les à-nouveaux des classes 1 à 5 et le résultat (120/129) dans le journal AN. Continuer ?",
+        "en": "This will close the current fiscal year, create the next year, and roll over classes 1-5 balances plus net income (120/129) into the opening journal (AN). Continue?",
+    },
+    "seed_scf": {"ar": "تهيئة المخطط SCF", "fr": "Initialiser SCF", "en": "Seed SCF"},
+    # Plan Comptable
+    "account_code": {"ar": "رقم الحساب", "fr": "N° Compte", "en": "Account Code"},
+    "label_ar": {"ar": "التسمية بالعربية", "fr": "Libellé (AR)", "en": "Label (AR)"},
+    "label_fr": {"ar": "التسمية بالفرنسية", "fr": "Libellé (FR)", "en": "Label (FR)"},
+    "label_en": {"ar": "التسمية بالإنجليزية", "fr": "Libellé (EN)", "en": "Label (EN)"},
+    "account_class": {"ar": "الصنف", "fr": "Classe", "en": "Class"},
+    "account_type": {"ar": "النوع", "fr": "Type", "en": "Type"},
+    "detail": {"ar": "تفصيلي (قابل للقيد)", "fr": "Détail (imputable)", "en": "Detail (postable)"},
+    "summary": {"ar": "تجميعي", "fr": "Collectif / Regroupement", "en": "Summary"},
+    "normal_side": {"ar": "الطبيعة", "fr": "Sens normal", "en": "Normal Side"},
+    "debit_side": {"ar": "مدين", "fr": "Débiteur", "en": "Debit"},
+    "credit_side": {"ar": "دائن", "fr": "Créditeur", "en": "Credit"},
+    "tiers_required": {"ar": "يتطلب متعامل", "fr": "Auxiliaire requis", "en": "Requires Third Party"},
+    "all_classes": {"ar": "كل الأصناف (1-7)", "fr": "Toutes les classes (1-7)", "en": "All Classes (1-7)"},
+    # Tiers
+    "tiers_code": {"ar": "رمز المتعامل", "fr": "Code Tiers", "en": "Party Code"},
+    "tiers_name": {"ar": "الاسم / المؤسسة", "fr": "Nom / Raison sociale", "en": "Name"},
+    "tiers_type": {"ar": "النوع", "fr": "Catégorie", "en": "Type"},
+    "client": {"ar": "زبون", "fr": "Client", "en": "Customer"},
+    "supplier": {"ar": "مورد", "fr": "Fournisseur", "en": "Supplier"},
+    "employee": {"ar": "أجير", "fr": "Salarié", "en": "Employee"},
+    "other": {"ar": "آخر", "fr": "Autre", "en": "Other"},
+    "phone": {"ar": "الهاتف", "fr": "Téléphone", "en": "Phone"},
+    "linked_account": {"ar": "الحساب المرتبط", "fr": "Compte rattaché", "en": "Linked Account"},
+    # Journals & Entries
+    "journal": {"ar": "اليومية", "fr": "Journal", "en": "Journal"},
+    "journal_code": {"ar": "رمز اليومية", "fr": "Code", "en": "Code"},
+    "journal_type": {"ar": "نوع اليومية", "fr": "Type", "en": "Type"},
+    "entry_number": {"ar": "رقم القيد", "fr": "N° Pièce", "en": "Entry No."},
+    "entry_date": {"ar": "التاريخ", "fr": "Date", "en": "Date"},
+    "reference": {"ar": "المرجع / الفاتورة", "fr": "Référence", "en": "Reference"},
+    "description": {"ar": "البيان العام", "fr": "Libellé pièce", "en": "Description"},
+    "line_label": {"ar": "البيان", "fr": "Libellé ligne", "en": "Line Memo"},
+    "debit": {"ar": "مدين", "fr": "Débit", "en": "Debit"},
+    "credit": {"ar": "دائن", "fr": "Crédit", "en": "Credit"},
+    "balance": {"ar": "الرصيد", "fr": "Solde", "en": "Balance"},
+    "difference": {"ar": "الفرق (التوازن)", "fr": "Écart", "en": "Difference"},
+    "balanced": {"ar": "متوازن ✓", "fr": "Équilibré ✓", "en": "Balanced ✓"},
+    "unbalanced": {"ar": "غير متوازن ✗", "fr": "Déséquilibré ✗", "en": "Out of Balance ✗"},
+    "add_line": {"ar": "إضافة سطر", "fr": "Ajouter ligne", "en": "Add Line"},
+    "remove_line": {"ar": "حذف سطر", "fr": "Supprimer ligne", "en": "Remove Line"},
+    "auto_balance": {"ar": "موازنة تلقائية", "fr": "Équilibrer", "en": "Auto-Balance"},
+    "save_draft": {"ar": "حفظ كمسودة", "fr": "Enregistrer Brouillard", "en": "Save Draft"},
+    "save_validate": {"ar": "حفظ وترحيل", "fr": "Valider l'écriture", "en": "Post Entry"},
+    "draft": {"ar": "مسودة", "fr": "Brouillard", "en": "Draft"},
+    "validated": {"ar": "مرحّل", "fr": "Validé", "en": "Posted"},
+    "new_entry": {"ar": "قيد جديد", "fr": "Nouvelle écriture", "en": "New Entry"},
+    "duplicate_entry": {"ar": "تكرار القيد", "fr": "Dupliquer", "en": "Duplicate"},
+    "validate_selected": {"ar": "ترحيل المحدد", "fr": "Valider", "en": "Post"},
+    "entries_list": {"ar": "سجل القيود المحاسبية", "fr": "Liste des écritures", "en": "Journal Entries Register"},
+    "tiers_col": {"ar": "المتعامل", "fr": "Tiers", "en": "Third Party"},
+    # Grand Livre & Balance
+    "from_account": {"ar": "من حساب", "fr": "Du compte", "en": "From Account"},
+    "to_account": {"ar": "إلى حساب", "fr": "Au compte", "en": "To Account"},
+    "from_date": {"ar": "من تاريخ", "fr": "Du", "en": "From"},
+    "to_date": {"ar": "إلى تاريخ", "fr": "Au", "en": "To"},
+    "hide_zero": {"ar": "إخفاء الحسابات الصفرية", "fr": "Masquer soldes nuls", "en": "Hide zero balances"},
+    "opening_debit": {"ar": "رصيد أول مدة مدين", "fr": "Ouverture Débit", "en": "Opening Debit"},
+    "opening_credit": {"ar": "رصيد أول مدة دائن", "fr": "Ouverture Crédit", "en": "Opening Credit"},
+    "period_debit": {"ar": "حركة مدين", "fr": "Mouvement Débit", "en": "Period Debit"},
+    "period_credit": {"ar": "حركة دائن", "fr": "Mouvement Crédit", "en": "Period Credit"},
+    "closing_debit": {"ar": "رصيد ختامي مدين", "fr": "Solde Débiteur", "en": "Closing Debit"},
+    "closing_credit": {"ar": "رصيد ختامي دائن", "fr": "Solde Créditeur", "en": "Closing Credit"},
+    "running_balance": {"ar": "الرصيد التراكمي", "fr": "Solde progressif", "en": "Running Balance"},
+    "totals": {"ar": "المجاميع", "fr": "Totaux", "en": "Totals"},
+    # Bilan & TCR & G50
+    "bilan_actif": {"ar": "الأصول (ACTIF)", "fr": "ACTIF", "en": "ASSETS (ACTIF)"},
+    "bilan_passif": {"ar": "الخصوم (PASSIF)", "fr": "PASSIF", "en": "LIABILITIES & EQUITY (PASSIF)"},
+    "gross_amount": {"ar": "المبلغ الإجمالي", "fr": "Brut", "en": "Gross"},
+    "amort_prov": {"ar": "الاهتلاك والمؤونات", "fr": "Amort. & Prov.", "en": "Depr. & Prov."},
+    "net_amount": {"ar": "الصافي", "fr": "Net", "en": "Net"},
+    "rubrique": {"ar": "البيان / البند", "fr": "Rubrique", "en": "Line Item"},
+    "amount": {"ar": "المبلغ", "fr": "Montant", "en": "Amount"},
+    "tcr_title": {"ar": "جدول حسابات النتائج (TCR)", "fr": "Tableau des Comptes de Résultats (TCR)", "en": "Income Statement (TCR)"},
+    "g50_month": {"ar": "الشهر", "fr": "Mois", "en": "Month"},
+    "g50_tva_collected": {"ar": "TVA محصلة (4457)", "fr": "TVA Collectée (4457)", "en": "VAT Collected (4457)"},
+    "g50_tva_ded_immo": {"ar": "TVA مسترجعة تثبيتات (44562)", "fr": "TVA Déductible Immo (44562)", "en": "VAT Deductible Assets (44562)"},
+    "g50_tva_ded_goods": {"ar": "TVA مسترجعة سلع وخدمات (44566)", "fr": "TVA Déductible Biens/Serv (44566)", "en": "VAT Deductible Goods/Serv (44566)"},
+    "g50_tva_precompte": {"ar": "رصيد TVA السابق (44567)", "fr": "Précompte antérieur", "en": "Prior VAT Credit"},
+    "g50_tva_net": {"ar": "TVA واجبة الدفع / قرض", "fr": "TVA à payer / Crédit", "en": "Net VAT Payable / Credit"},
+    "g50_irg_salaires": {"ar": "ضريبة الرواتب IRG (442)", "fr": "IRG Salaires (442)", "en": "Payroll Tax IRG (442)"},
+    "g50_ibs": {"ar": "أقساط IBS / الضرائب (444)", "fr": "IBS / Impôts résultats (444)", "en": "Corporate Tax IBS (444)"},
+    "g50_tap_other": {"ar": "ضرائب ورسوم أخرى (447)", "fr": "Autres impôts & taxes (447)", "en": "Other Taxes (447)"},
+    "g50_total_due": {"ar": "المبلغ الإجمالي للتصريح G50", "fr": "Total à décaisser G50", "en": "Total Due G50"},
+    "full_year": {"ar": "كامل السنة", "fr": "Année complète", "en": "Full Year"},
+    # Errors & Validations
+    "err_unbalanced": {
+        "ar": "القيد غير متوازن! يجب أن يتساوى مجموع المدين مع مجموع الدائن.",
+        "fr": "L'écriture est déséquilibrée ! Total Débit doit égaler Total Crédit.",
+        "en": "Entry is out of balance! Total Debit must equal Total Credit.",
+    },
+    "err_min_lines": {
+        "ar": "يجب أن يحتوي القيد على سطرين على الأقل بمبالغ غير صفرية.",
+        "fr": "L'écriture doit contenir au moins deux lignes non nulles.",
+        "en": "Entry must contain at least two non-zero lines.",
+    },
+    "err_closed_year": {
+        "ar": "السنة المالية مغلقة ولا يمكن التعديل عليها.",
+        "fr": "Cet exercice est clôturé et ne peut pas être modifié.",
+        "en": "This fiscal year is closed and cannot be modified.",
+    },
+    "err_date_range": {
+        "ar": "تاريخ القيد خارج حدود السنة المالية النشطة.",
+        "fr": "La date de l'écriture est hors de l'exercice actif.",
+        "en": "Entry date is outside the active fiscal year range.",
+    },
+    "err_account_invalid": {
+        "ar": "يرجى اختيار حساب تفصيلي صالح في كل سطر.",
+        "fr": "Veuillez sélectionner un compte imputable valide sur chaque ligne.",
+        "en": "Please select a valid detail account on each line.",
+    },
+    "msg_saved": {"ar": "تم الحفظ بنجاح.", "fr": "Enregistré avec succès.", "en": "Saved successfully."},
+    "msg_exported": {"ar": "تم التصدير بنجاح إلى:", "fr": "Exporté avec succès vers :", "en": "Successfully exported to:"},
+}
+
+
+def tr(key: str, lang: str = "ar") -> str:
+    """Translate a UI key into the requested language."""
+    entry = TRANSLATIONS.get(key)
+    if not entry:
+        return key
+    return entry.get(lang) or entry.get("fr") or entry.get("en") or key
+
+
+def is_rtl(lang: str) -> bool:
+    """Return True for right-to-left languages."""
+    return lang == "ar"
+
+
+def account_label(acc: dict, lang: str = "ar") -> str:
+    """Pick localized account label from a dict/row."""
+    if lang == "ar":
+        return acc.get("label_ar") or acc.get("label_fr") or acc.get("label_en") or ""
+    if lang == "en":
+        return acc.get("label_en") or acc.get("label_fr") or acc.get("label_ar") or ""
+    return acc.get("label_fr") or acc.get("label_ar") or acc.get("label_en") or ""
+
+
+def journal_name(j: dict, lang: str = "ar") -> str:
+    """Pick localized journal name."""
+    if lang == "ar":
+        return j.get("name_ar") or j.get("name_fr") or j.get("name_en") or ""
+    if lang == "en":
+        return j.get("name_en") or j.get("name_fr") or j.get("name_ar") or ""
+    return j.get("name_fr") or j.get("name_ar") or j.get("name_en") or ""
+
+
+def fmt_amount(value: float | int | None) -> str:
+    """Format monetary amount with space thousands separator and 2 decimals (LTR-isolated for RTL UI)."""
+    if value is None:
+        value = 0.0
+    if abs(value) < 0.005:
+        value = 0.0
+    formatted = f"{value:,.2f}".replace(",", " ")
+    return f"\u2066{formatted}\u2069"
