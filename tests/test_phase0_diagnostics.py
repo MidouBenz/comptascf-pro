@@ -215,7 +215,6 @@ def test_iss007_duplicate_excel_import_rejected(isolated_env, tmp_path: Path):
     assert c2 == 0 and len(e2) > 0
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-008: Invalid calendar dates like 2026-02-30 pass lexicographical check.")
 def test_iss008_invalid_calendar_date_rejected(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     with pytest.raises(AccountingValidationError):
@@ -233,7 +232,6 @@ def test_iss008_invalid_calendar_date_rejected(isolated_env):
         )
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-009: Arbitrary entry status strings are accepted.")
 def test_iss009_invalid_entry_status_rejected(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     with pytest.raises((AccountingValidationError, Exception)):
@@ -299,7 +297,6 @@ def test_iss011_bilan_handles_all_scf_balance_sheet_classes(isolated_env):
     assert bilan["balanced"] is True
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-012: Deleting a company cascades and wipes closed years and posted entries.")
 def test_iss012_cascade_deletion_protected_for_posted_data(isolated_env):
     db, engine, cid, fy_id, journals = isolated_env
     db.save_entry(
@@ -320,7 +317,6 @@ def test_iss012_cascade_deletion_protected_for_posted_data(isolated_env):
 
 
 # --- Task 4 Additional Findings Diagnostics ---
-@pytest.mark.xfail(strict=True, reason="ADD-01: Detail account can be downgraded to summary after postings exist.")
 def test_add01_prevent_downgrading_posted_account_to_summary(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     db.save_entry(
@@ -339,7 +335,6 @@ def test_add01_prevent_downgrading_posted_account_to_summary(isolated_env):
         db.upsert_account(cid, "530", "الصندوق", "Caisse", "Cash", account_type="summary")
 
 
-@pytest.mark.xfail(strict=True, reason="ADD-03: save_entry(entry_id=...) does not verify company_id/fiscal_year_id ownership.")
 def test_add03_cross_company_entry_update_rejected(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     eid = db.save_entry(

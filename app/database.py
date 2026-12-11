@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,34 @@ from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
 
 class AccountingValidationError(ValueError):
     """Raised when an accounting rule or constraint is violated."""
+
+
+def _valid_date(value: str) -> None:
+    try:
+        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise AccountingValidationError("Invalid calendar date; expected YYYY-MM-DD.") from None
+
+
+def _atomic_write(method):
+    """Serialize validation and mutation; roll back on any failure."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        if self.conn.in_transaction:
+            raise AccountingValidationError("Unexpected pending transaction.")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            result = method(self, *args, **kwargs)
+            self.conn.commit()
+            return result
+        except sqlite3.IntegrityError as exc:
+            self.conn.rollback()
+            raise AccountingValidationError(str(exc)) from exc
+        except BaseException:
+            self.conn.rollback()
+            raise
+    return wrapped
 
 
 class Database:
@@ -28,6 +58,8 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON;")
         self._init_schema()
+        from app.integrity_guards import install_guards
+        install_guards(self.conn)
 
     def close(self) -> None:
         self.conn.close()
@@ -152,12 +184,30 @@ class Database:
             self.set_setting("active_company_id", str(company_id))
             self.set_setting("active_fiscal_year_id", str(fy_id))
             return company_id, fy_id
-        c_id = int(self.get_setting("active_company_id") or companies[0]["id"])
+        def setting_id(key):
+            try:
+                return int(self.get_setting(key))
+            except (ValueError, TypeError):
+                return None
+        c_id = setting_id("active_company_id")
+        company_ids = [c["id"] for c in companies]
+        if c_id not in company_ids:
+            c_id = company_ids[0]
         fys = self.get_fiscal_years(c_id)
         if not fys:
-            c_id = companies[0]["id"]
-            fys = self.get_fiscal_years(c_id)
-        fy_id = int(self.get_setting("active_fiscal_year_id") or (fys[0]["id"] if fys else 0))
+            for candidate in company_ids:
+                candidate_years = self.get_fiscal_years(candidate)
+                if candidate_years:
+                    c_id, fys = candidate, candidate_years
+                    break
+        fy_id = setting_id("active_fiscal_year_id")
+        if fy_id not in {f["id"] for f in fys}:
+            fy_id = fys[0]["id"] if fys else 0
+        with self.conn:
+            self.conn.executemany(
+                "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [("active_company_id", str(c_id)), ("active_fiscal_year_id", str(fy_id))],
+            )
         return c_id, fy_id
 
     # --- Settings ---
@@ -215,9 +265,11 @@ class Database:
         self.conn.execute(f"UPDATE companies SET {cols} WHERE id = ?", vals)
         self.conn.commit()
 
+    @_atomic_write
     def delete_company(self, company_id: int) -> None:
+        if self.conn.execute("SELECT 1 FROM fiscal_years WHERE company_id=? AND is_closed=1 UNION ALL SELECT 1 FROM entries WHERE company_id=? LIMIT 1", (company_id, company_id)).fetchone():
+            raise AccountingValidationError("Company contains accounting entries or closed years; deletion prohibited.")
         self.conn.execute("DELETE FROM companies WHERE id = ?", (company_id,))
-        self.conn.commit()
 
     # --- Fiscal Years ---
     def get_fiscal_years(self, company_id: int) -> list[dict[str, Any]]:
@@ -231,6 +283,7 @@ class Database:
         row = self.conn.execute("SELECT * FROM fiscal_years WHERE id = ?", (fy_id,)).fetchone()
         return dict(row) if row else None
 
+    @_atomic_write
     def create_fiscal_year(
         self,
         company_id: int,
@@ -238,6 +291,10 @@ class Database:
         start_date: str,
         end_date: str,
     ) -> int:
+        _valid_date(start_date)
+        _valid_date(end_date)
+        if start_date > end_date:
+            raise AccountingValidationError("Fiscal year start must not follow its end.")
         cur = self.conn.execute(
             """
             INSERT INTO fiscal_years(company_id, year_label, start_date, end_date, is_closed)
@@ -245,7 +302,6 @@ class Database:
             """,
             (company_id, year_label.strip(), start_date, end_date),
         )
-        self.conn.commit()
         return int(cur.lastrowid)
 
     def set_fiscal_year_closed(self, fy_id: int, is_closed: bool) -> None:
@@ -305,6 +361,7 @@ class Database:
         ).fetchone()
         return dict(row) if row else None
 
+    @_atomic_write
     def upsert_account(
         self,
         company_id: int,
@@ -322,6 +379,12 @@ class Database:
         if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
             raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
         class_num = int(code[0])
+        if account_type not in ("detail", "summary") or normal_side not in ("D", "C"):
+            raise AccountingValidationError("Invalid account type or normal side.")
+        if account_type == "summary" and self.conn.execute(
+            "SELECT 1 FROM entry_lines l JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND l.account_code=? LIMIT 1", (company_id, code)
+        ).fetchone():
+            raise AccountingValidationError("Account used in entries cannot become a summary account.")
         self.conn.execute(
             """
             INSERT INTO accounts(
@@ -353,8 +416,8 @@ class Database:
                 int(is_active),
             ),
         )
-        self.conn.commit()
 
+    @_atomic_write
     def delete_account(self, company_id: int, code: str) -> None:
         used = self.conn.execute(
             """
@@ -368,7 +431,6 @@ class Database:
         if used:
             raise AccountingValidationError(f"Account {code} is used in existing entries and cannot be deleted.")
         self.conn.execute("DELETE FROM accounts WHERE company_id = ? AND code = ?", (company_id, code))
-        self.conn.commit()
 
     # --- Tiers ---
     def get_tiers(self, company_id: int, tiers_type: str | None = None, search: str = "") -> list[dict[str, Any]]:
@@ -450,12 +512,12 @@ class Database:
         row = self.conn.execute("SELECT id FROM tiers WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
         return int(row["id"])
 
+    @_atomic_write
     def delete_tiers(self, tiers_id: int) -> None:
         used = self.conn.execute("SELECT 1 FROM entry_lines WHERE tiers_id = ? LIMIT 1", (tiers_id,)).fetchone()
         if used:
             raise AccountingValidationError("Third party is referenced in journal entries and cannot be deleted.")
         self.conn.execute("DELETE FROM tiers WHERE id = ?", (tiers_id,))
-        self.conn.commit()
 
     # --- Journals ---
     def seed_default_journals(self, company_id: int) -> None:
@@ -510,12 +572,12 @@ class Database:
         row = self.conn.execute("SELECT id FROM journals WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
         return int(row["id"])
 
+    @_atomic_write
     def delete_journal(self, journal_id: int) -> None:
         used = self.conn.execute("SELECT 1 FROM entries WHERE journal_id = ? LIMIT 1", (journal_id,)).fetchone()
         if used:
             raise AccountingValidationError("Journal contains entries and cannot be deleted.")
         self.conn.execute("DELETE FROM journals WHERE id = ?", (journal_id,))
-        self.conn.commit()
 
     # --- Entries & Lines ---
     def _next_entry_number(self, fiscal_year_id: int, journal_code: str, year_label: str) -> str:
@@ -531,6 +593,7 @@ class Database:
                 max_seq = max(max_seq, int(tail))
         return f"{prefix}{max_seq + 1:04d}"
 
+    @_atomic_write
     def save_entry(
         self,
         company_id: int,
@@ -543,6 +606,9 @@ class Database:
         status: str = "validated",
         entry_id: int | None = None,
     ) -> int:
+        _valid_date(entry_date)
+        if status not in ("draft", "validated"):
+            raise AccountingValidationError("Invalid entry status.")
         fy = self.get_fiscal_year(fiscal_year_id)
         if not fy or fy["company_id"] != company_id:
             raise AccountingValidationError("Invalid fiscal year.")
@@ -576,6 +642,11 @@ class Database:
                 raise AccountingValidationError("A line cannot have both Debit and Credit > 0.")
             if code not in valid_accounts:
                 raise AccountingValidationError(f"err_account_invalid:{code}")
+            tiers_id = line.get("tiers_id") or None
+            if tiers_id is not None and not self.conn.execute(
+                "SELECT 1 FROM tiers WHERE id=? AND company_id=?", (tiers_id, company_id)
+            ).fetchone():
+                raise AccountingValidationError("Invalid third party for company.")
             clean_lines.append(
                 {
                     "line_no": len(clean_lines) + 1,
@@ -621,6 +692,8 @@ class Database:
             existing = self.get_entry(entry_id)
             if not existing:
                 raise AccountingValidationError("Entry not found.")
+            if existing["company_id"] != company_id or existing["fiscal_year_id"] != fiscal_year_id:
+                raise AccountingValidationError("Entry belongs to another company or fiscal year.")
             self.conn.execute(
                 """
                 UPDATE entries SET
@@ -657,7 +730,6 @@ class Database:
                     ln["credit"],
                 ),
             )
-        self.conn.commit()
         return entry_id
 
     def get_entries(
@@ -669,6 +741,12 @@ class Database:
         from_date: str = "",
         to_date: str = "",
     ) -> list[dict[str, Any]]:
+        if from_date:
+            _valid_date(from_date)
+        if to_date:
+            _valid_date(to_date)
+        if from_date and to_date and from_date > to_date:
+            raise AccountingValidationError("Date range start must not follow its end.")
         query = """
             SELECT e.*, j.code AS journal_code, j.name_ar AS journal_name_ar,
                    j.name_fr AS journal_name_fr, j.name_en AS journal_name_en,

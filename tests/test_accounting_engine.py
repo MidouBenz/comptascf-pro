@@ -9,11 +9,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
-
 from app.accounting_engine import AccountingEngine
 from app.database import AccountingValidationError, Database
-from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.importers import (
     generate_accounts_template,
     generate_entries_template,
@@ -22,12 +19,13 @@ from app.importers import (
     import_entries_from_excel,
     import_tiers_from_excel,
 )
-from app.ui.import_dialog import ExcelImportDialog
-from app.ui.main_window import MainWindow
 
 
 @pytest.fixture(scope="session")
 def qapp():
+    # Only the GUI-dependent tests require Qt. Core tests run without it.
+    pytest.importorskip("PySide6.QtWidgets")
+    from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     if app is None:
         app = QApplication([])
@@ -180,6 +178,7 @@ def test_close_fiscal_year_rollover(db_engine):
 
 
 def test_exporters(qapp, tmp_path: Path):
+    from app.exporters import export_html_to_pdf, export_table_to_excel
     xlsx_path = export_table_to_excel(
         tmp_path / "out.xlsx",
         "Test",
@@ -204,6 +203,7 @@ def test_exporters(qapp, tmp_path: Path):
 
 
 def test_gui_main_window_navigation_and_i18n(qapp, tmp_path: Path):
+    from app.ui.main_window import MainWindow
     db = Database(tmp_path / "gui.db")
     win = MainWindow(db)
     for theme in ("light", "dark"):
@@ -217,6 +217,7 @@ def test_gui_main_window_navigation_and_i18n(qapp, tmp_path: Path):
 
 
 def test_excel_templates_and_importers(qapp, db_engine, tmp_path: Path):
+    from app.ui.import_dialog import ExcelImportDialog
     db, _engine, cid, fy_id = db_engine
 
     # 1. Accounts template + import

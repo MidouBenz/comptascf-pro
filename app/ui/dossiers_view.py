@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from typing import Callable
 
 from PySide6.QtCore import Qt
@@ -329,7 +331,11 @@ class DossiersView(QWidget):
             return
         ans = QMessageBox.question(self, tr("confirm", self.lang), tr("delete", self.lang) + "?")
         if ans == QMessageBox.StandardButton.Yes:
-            self.db.delete_company(self.selected_company_id)
+            try:
+                self.db.delete_company(self.selected_company_id)
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                QMessageBox.warning(self, tr("warning", self.lang), str(exc))
+                return
             rem = self.db.get_companies()[0]
             fys = self.db.get_fiscal_years(rem["id"])
             fy_id = fys[0]["id"] if fys else self.db.create_fiscal_year(rem["id"], "2026", "2026-01-01", "2026-12-31")
