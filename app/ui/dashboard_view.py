@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Callable
 
 from PySide6.QtCore import QRectF, Qt
@@ -32,10 +33,10 @@ class PerformanceBarChart(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setMinimumHeight(210)
-        self._items: list[tuple[str, float, str]] = []
+        self._items: list[tuple[str, Decimal, str]] = []
         self._dark = False
 
-    def set_data(self, items: list[tuple[str, float, str]], dark: bool = False) -> None:
+    def set_data(self, items: list[tuple[str, Decimal, str]], dark: bool = False) -> None:
         self._items = items
         self._dark = dark
         self.update()
@@ -61,7 +62,7 @@ class PerformanceBarChart(QWidget):
         if not self._items:
             return
 
-        max_val = max([abs(v) for _, v, _ in self._items] + [1.0])
+        max_val = max([abs(v) for _, v, _ in self._items] + [1])
         n = len(self._items)
         slot_w = chart_w / n
         bar_w = min(56.0, slot_w * 0.48)
@@ -71,7 +72,7 @@ class PerformanceBarChart(QWidget):
 
         for i, (label, val, color_hex) in enumerate(self._items):
             cx = pad_l + slot_w * (i + 0.5)
-            ratio = min(abs(val) / max_val, 1.0)
+            ratio = float(abs(val) / max_val)
             bh = max(4.0, ratio * (chart_h - 14))
             bx = cx - bar_w / 2
             by = pad_t + chart_h - bh
@@ -105,11 +106,11 @@ class ClassDonutChart(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setMinimumHeight(210)
-        self._slices: list[tuple[str, float, str]] = []
+        self._slices: list[tuple[str, Decimal, str]] = []
         self._dark = False
         self._center_label = ""
 
-    def set_data(self, slices: list[tuple[str, float, str]], center_label: str, dark: bool = False) -> None:
+    def set_data(self, slices: list[tuple[str, Decimal, str]], center_label: str, dark: bool = False) -> None:
         self._slices = [s for s in slices if s[1] > 0]
         self._center_label = center_label
         self._dark = dark
@@ -160,7 +161,7 @@ class ClassDonutChart(QWidget):
         ly = 16
         p.setFont(QFont("Segoe UI", 8.5))
         for lbl, val, col in self._slices[:7]:
-            pct = (val / total * 100.0) if total else 0.0
+            pct = (val / total * 100) if total else 0.0
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(col))
             p.drawRoundedRect(QRectF(leg_x, ly + 4, 10, 10), 3, 3)

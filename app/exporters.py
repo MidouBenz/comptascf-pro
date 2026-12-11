@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from decimal import Decimal
 from pathlib import Path
 from typing import Sequence
 
@@ -58,7 +59,7 @@ def export_table_to_excel(
         for col_idx, val in enumerate(r, start=1):
             c = ws.cell(row=row_idx, column=col_idx, value=val)
             c.border = border
-            if (col_idx - 1) in numeric_cols and isinstance(val, (int, float)):
+            if (col_idx - 1) in numeric_cols and isinstance(val, (int, float, Decimal)):
                 c.number_format = "#,##0.00"
                 c.alignment = Alignment(horizontal="right", vertical="center")
             else:

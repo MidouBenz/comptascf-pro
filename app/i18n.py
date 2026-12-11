@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 LANGUAGES = {
     "ar": "العربية",
     "fr": "Français",
@@ -256,11 +258,9 @@ def journal_name(j: dict, lang: str = "ar") -> str:
     return j.get("name_fr") or j.get("name_ar") or j.get("name_en") or ""
 
 
-def fmt_amount(value: float | int | None) -> str:
+def fmt_amount(value: Decimal | float | int | None) -> str:
     """Format monetary amount with space thousands separator and 2 decimals (LTR-isolated for RTL UI)."""
-    if value is None:
-        value = 0.0
-    if abs(value) < 0.005:
-        value = 0.0
+    if value is None or abs(value) < Decimal("0.005"):
+        value = 0
     formatted = f"{value:,.2f}".replace(",", " ")
     return f"\u2066{formatted}\u2069"

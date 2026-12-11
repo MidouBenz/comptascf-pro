@@ -11,6 +11,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from app.database import AccountingValidationError, Database
+from app.money import ZERO, exact_calculation, parse_amount_cell
 
 
 def _norm(text: object) -> str:
@@ -23,17 +24,6 @@ def _as_str(val: object) -> str:
     if isinstance(val, float) and val.is_integer():
         return str(int(val))
     return str(val).strip()
-
-
-def _as_float(val: object) -> float:
-    if val is None or val == "":
-        return 0.0
-    if isinstance(val, (int, float)):
-        return round(float(val), 2)
-    cleaned = str(val).replace(" ", "").replace("\u202f", "").replace(",", ".").strip()
-    if not cleaned:
-        return 0.0
-    return round(float(cleaned), 2)
 
 
 def _as_date_str(val: object, fallback: str) -> str:
@@ -299,6 +289,7 @@ def generate_entries_template(filepath: str | Path) -> Path:
     return _write_template(filepath, "Ecritures", headers, samples)
 
 
+@exact_calculation()
 def parse_entries_excel(
     filepath: str | Path,
     default_journal: str = "OD",
@@ -319,12 +310,12 @@ def parse_entries_excel(
         if not acc:
             continue
         try:
-            debit = _as_float(row[col["debit"]]) if "debit" in col else 0.0
-            credit = _as_float(row[col["credit"]]) if "credit" in col else 0.0
+            debit = parse_amount_cell(row[col["debit"]]) if "debit" in col else ZERO
+            credit = parse_amount_cell(row[col["credit"]]) if "credit" in col else ZERO
         except ValueError:
             errors.append(f"Row {idx}: invalid numeric value in debit/credit.")
             continue
-        if debit == 0.0 and credit == 0.0:
+        if debit == 0 and credit == 0:
             continue
 
         j_code = (_as_str(row[col["journal_code"]]) if "journal_code" in col else "").upper() or default_journal
@@ -342,8 +333,8 @@ def parse_entries_excel(
                 "reference": ref,
                 "description": desc,
                 "lines": [],
-                "total_debit": 0.0,
-                "total_credit": 0.0,
+                "total_debit": ZERO,
+                "total_credit": ZERO,
             }
             order.append(key)
 
@@ -355,8 +346,8 @@ def parse_entries_excel(
             "debit": debit,
             "credit": credit,
         })
-        g["total_debit"] = round(g["total_debit"] + debit, 2)
-        g["total_credit"] = round(g["total_credit"] + credit, 2)
+        g["total_debit"] += debit
+        g["total_credit"] += credit
 
     return [groups[k] for k in order], errors
 
@@ -391,7 +382,7 @@ def import_entries_from_excel(
         if not j_id:
             errors.append(f"Voucher #{idx} ({v['reference']}): unknown journal '{v['journal_code']}'.")
             continue
-        if abs(v["total_debit"] - v["total_credit"]) >= 0.005:
+        if v["total_debit"] != v["total_credit"]:
             errors.append(
                 f"Voucher #{idx} ({v['reference']}): unbalanced (D={v['total_debit']:.2f}, C={v['total_credit']:.2f})."
             )
