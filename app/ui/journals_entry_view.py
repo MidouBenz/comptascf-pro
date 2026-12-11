@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -29,6 +31,7 @@ from PySide6.QtWidgets import (
 from app.database import AccountingValidationError, Database
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, journal_name, tr
+from app.money import ZERO, MoneyError, exact_calculation, parse_amount_cell
 from app.ui.icons import svg_icon
 from app.ui.import_dialog import ExcelImportDialog
 
@@ -438,9 +441,17 @@ class JournalsEntryView(QWidget):
         self.lines_table.setCellWidget(r, 0, self._make_account_combo(account_code))
         self.lines_table.setCellWidget(r, 1, self._make_tiers_combo(tiers_id))
         self.lines_table.setItem(r, 2, QTableWidgetItem(label))
-        d_item = QTableWidgetItem(f"{debit:.2f}" if debit else "")
+        # Keep invalid legacy values visible so editing cannot silently round them.
+        def amount_text(value: float) -> str:
+            try:
+                amount = parse_amount_cell(value)
+            except MoneyError:
+                return str(value)
+            return str(amount) if amount else ""
+
+        d_item = QTableWidgetItem(amount_text(debit))
         d_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        c_item = QTableWidgetItem(f"{credit:.2f}" if credit else "")
+        c_item = QTableWidgetItem(amount_text(credit))
         c_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.lines_table.setItem(r, 3, d_item)
         self.lines_table.setItem(r, 4, c_item)
@@ -454,20 +465,15 @@ class JournalsEntryView(QWidget):
             self.lines_table.removeRow(row)
             self._update_totals_display()
 
-    def _parse_num(self, text: str) -> float:
-        cleaned = (text or "").replace(" ", "").replace(",", ".").strip()
-        if not cleaned:
-            return 0.0
-        try:
-            return round(float(cleaned), 2)
-        except ValueError:
-            return 0.0
-
     def _on_line_cell_changed(self, item: QTableWidgetItem) -> None:
         if self._suppress_totals:
             return
         if item.column() in (3, 4):
-            val = self._parse_num(item.text())
+            try:
+                val = parse_amount_cell(item.text())
+            except MoneyError:
+                self._update_totals_display()
+                return
             self._suppress_totals = True
             item.setText(f"{val:.2f}" if val > 0 else "")
             if val > 0:
@@ -478,33 +484,46 @@ class JournalsEntryView(QWidget):
             self._suppress_totals = False
             self._update_totals_display()
 
-    def _compute_totals(self) -> tuple[float, float]:
-        tot_d = 0.0
-        tot_c = 0.0
+    @exact_calculation()
+    def _compute_totals(self) -> tuple[Decimal, Decimal]:
+        tot_d = ZERO
+        tot_c = ZERO
         for r in range(self.lines_table.rowCount()):
             d_it = self.lines_table.item(r, 3)
             c_it = self.lines_table.item(r, 4)
-            tot_d += self._parse_num(d_it.text() if d_it else "")
-            tot_c += self._parse_num(c_it.text() if c_it else "")
-        return round(tot_d, 2), round(tot_c, 2)
+            tot_d += parse_amount_cell(d_it.text() if d_it else "")
+            tot_c += parse_amount_cell(c_it.text() if c_it else "")
+        return tot_d, tot_c
 
+    @exact_calculation()
     def _update_totals_display(self) -> None:
-        tot_d, tot_c = self._compute_totals()
-        diff = round(abs(tot_d - tot_c), 2)
+        try:
+            tot_d, tot_c = self._compute_totals()
+        except MoneyError as exc:
+            self.tot_debit_lbl.clear()
+            self.tot_credit_lbl.clear()
+            self.diff_lbl.setText(str(exc))
+            self.bal_badge.clear()
+            return
+        diff = abs(tot_d - tot_c)
         self.tot_debit_lbl.setText(f"{tr('debit', self.lang)}: {fmt_amount(tot_d)}")
         self.tot_credit_lbl.setText(f"{tr('credit', self.lang)}: {fmt_amount(tot_c)}")
         self.diff_lbl.setText(f"{tr('difference', self.lang)}: {fmt_amount(diff)}")
-        if diff < 0.005 and tot_d > 0:
+        if not diff and tot_d > 0:
             self.bal_badge.setText(tr("balanced", self.lang))
             self.bal_badge.setStyleSheet("font-weight: 700; padding: 4px 10px; border-radius: 4px; background: #DCFCE7; color: #166534;")
         else:
             self.bal_badge.setText(tr("unbalanced", self.lang))
             self.bal_badge.setStyleSheet("font-weight: 700; padding: 4px 10px; border-radius: 4px; background: #FEE2E2; color: #991B1B;")
 
+    @exact_calculation()
     def _auto_balance_line(self) -> None:
-        tot_d, tot_c = self._compute_totals()
-        diff = round(tot_d - tot_c, 2)
-        if abs(diff) < 0.005:
+        try:
+            tot_d, tot_c = self._compute_totals()
+        except MoneyError:
+            return
+        diff = tot_d - tot_c
+        if not diff:
             return
         row = self.lines_table.currentRow()
         if row < 0:
@@ -514,10 +533,10 @@ class JournalsEntryView(QWidget):
         self._suppress_totals = True
         d_it = self.lines_table.item(row, 3)
         c_it = self.lines_table.item(row, 4)
-        cur_d = self._parse_num(d_it.text() if d_it else "")
-        cur_c = self._parse_num(c_it.text() if c_it else "")
+        cur_d = parse_amount_cell(d_it.text() if d_it else "")
+        cur_c = parse_amount_cell(c_it.text() if c_it else "")
         # Adjust chosen row
-        net_needed = round((cur_d - cur_c) - diff, 2)
+        net_needed = (cur_d - cur_c) - diff
         if net_needed >= 0:
             d_it.setText(f"{net_needed:.2f}" if net_needed > 0 else "")
             c_it.setText("")
@@ -585,8 +604,8 @@ class JournalsEntryView(QWidget):
                 code = txt.split("—")[0].strip().split(" ")[0].strip()
             t_id = tiers_combo.currentData() if tiers_combo else None
             lbl = self.lines_table.item(r, 2).text() if self.lines_table.item(r, 2) else ""
-            d_val = self._parse_num(self.lines_table.item(r, 3).text() if self.lines_table.item(r, 3) else "")
-            c_val = self._parse_num(self.lines_table.item(r, 4).text() if self.lines_table.item(r, 4) else "")
+            d_val = parse_amount_cell(self.lines_table.item(r, 3).text() if self.lines_table.item(r, 3) else "")
+            c_val = parse_amount_cell(self.lines_table.item(r, 4).text() if self.lines_table.item(r, 4) else "")
             lines.append({
                 "account_code": code,
                 "tiers_id": t_id,
@@ -616,7 +635,7 @@ class JournalsEntryView(QWidget):
             self.refresh_entries_list()
             self._load_entry(eid)
             QMessageBox.information(self, tr("success", self.lang), tr("msg_saved", self.lang))
-        except AccountingValidationError as exc:
+        except (AccountingValidationError, MoneyError) as exc:
             key = str(exc)
             if key.startswith("err_account_invalid:"):
                 bad_code = key.split(":", 1)[1]

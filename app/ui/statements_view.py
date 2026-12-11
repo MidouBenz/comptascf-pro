@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -251,11 +253,11 @@ class BilanView(QWidget):
         str_rows = [
             [
                 str(r[0]),
-                fmt_amount(r[1]) if isinstance(r[1], (int, float)) else "",
-                fmt_amount(r[2]) if isinstance(r[2], (int, float)) else "",
-                fmt_amount(r[3]) if isinstance(r[3], (int, float)) else "",
+                fmt_amount(r[1]) if isinstance(r[1], (int, float, Decimal)) else "",
+                fmt_amount(r[2]) if isinstance(r[2], (int, float, Decimal)) else "",
+                fmt_amount(r[3]) if isinstance(r[3], (int, float, Decimal)) else "",
                 str(r[4]),
-                fmt_amount(r[5]) if isinstance(r[5], (int, float)) else "",
+                fmt_amount(r[5]) if isinstance(r[5], (int, float, Decimal)) else "",
             ]
             for r in rows
         ]

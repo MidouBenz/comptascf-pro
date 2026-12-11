@@ -31,6 +31,7 @@ from app.importers import (
     parse_entries_excel,
     parse_tiers_excel,
 )
+from app.money import ZERO, exact_calculation
 from app.ui.icons import svg_icon
 
 
@@ -169,6 +170,7 @@ class ExcelImportDialog(QDialog):
         self.file_lbl.setText(path)
         self._reload_preview()
 
+    @exact_calculation()
     def _reload_preview(self) -> None:
         if not self.selected_path:
             return
@@ -215,7 +217,7 @@ class ExcelImportDialog(QDialog):
             def_j = self.journal_combo.currentData() or "OD"
             vouchers, errs = parse_entries_excel(self.selected_path, default_journal=def_j, default_date=def_date)
             flat = []
-            tot_d, tot_c = 0.0, 0.0
+            tot_d, tot_c = ZERO, ZERO
             for v in vouchers:
                 for ln in v["lines"]:
                     flat.append([v["journal_code"], v["entry_date"], v["reference"], ln["account_code"], ln["tiers_code"], ln["label"], fmt_amount(ln["debit"]), fmt_amount(ln["credit"])])
@@ -232,7 +234,7 @@ class ExcelImportDialog(QDialog):
                         item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                     self.table.setItem(r, c, item)
 
-            balanced = abs(tot_d - tot_c) < 0.005 and tot_d > 0
+            balanced = tot_d == tot_c and tot_d > 0
             if errs:
                 self.summary_lbl.setText(" | ".join(errs[:3]))
                 self.summary_lbl.setStyleSheet("color: #DC2626; font-weight: 600;")

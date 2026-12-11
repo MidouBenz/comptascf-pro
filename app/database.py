@@ -8,11 +8,37 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from app.money import MoneyError, legacy_real, to_centimes
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
 
 
 class AccountingValidationError(ValueError):
     """Raised when an accounting rule or constraint is violated."""
+
+
+def prepare_entry_amounts(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+    """Check balance in centimes and prepare values for the legacy REAL columns."""
+    debit_total = credit_total = 0
+    prepared = []
+    try:
+        for line in lines:
+            debit = to_centimes(line.get("debit", 0))
+            credit = to_centimes(line.get("credit", 0))
+            if debit < 0 or credit < 0:
+                raise AccountingValidationError("Debit and credit amounts must be non-negative.")
+            if debit and credit:
+                raise AccountingValidationError("A line cannot have both Debit and Credit > 0.")
+            if debit or credit:
+                prepared.append({**line, "debit": legacy_real(debit), "credit": legacy_real(credit)})
+                debit_total += debit
+                credit_total += credit
+        if len(prepared) < 2:
+            raise AccountingValidationError("err_min_lines")
+        if debit_total != credit_total:
+            raise AccountingValidationError("err_unbalanced")
+        return prepared, legacy_real(debit_total)
+    except MoneyError as exc:
+        raise AccountingValidationError(str(exc)) from exc
 
 
 def _valid_date(value: str) -> None:
@@ -34,7 +60,7 @@ def _atomic_write(method):
             result = method(self, *args, **kwargs)
             self.conn.commit()
             return result
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, MoneyError) as exc:
             self.conn.rollback()
             raise AccountingValidationError(str(exc)) from exc
         except BaseException:
@@ -621,25 +647,13 @@ class Database:
         if not journal or journal["company_id"] != company_id:
             raise AccountingValidationError("Invalid journal.")
 
-        clean_lines: list[dict[str, Any]] = []
-        total_debit = 0.0
-        total_credit = 0.0
-
+        clean_lines, stored_total = prepare_entry_amounts(lines)
         valid_accounts = {
             a["code"]: a
             for a in self.get_accounts(company_id, only_detail=True)
         }
-
-        for idx, line in enumerate(lines, start=1):
+        for number, line in enumerate(clean_lines, start=1):
             code = str(line.get("account_code", "")).strip()
-            debit = round(float(line.get("debit") or 0.0), 2)
-            credit = round(float(line.get("credit") or 0.0), 2)
-            if debit < 0 or credit < 0:
-                raise AccountingValidationError("Debit and credit amounts must be non-negative.")
-            if debit == 0.0 and credit == 0.0:
-                continue
-            if debit > 0 and credit > 0:
-                raise AccountingValidationError("A line cannot have both Debit and Credit > 0.")
             if code not in valid_accounts:
                 raise AccountingValidationError(f"err_account_invalid:{code}")
             tiers_id = line.get("tiers_id") or None
@@ -647,23 +661,12 @@ class Database:
                 "SELECT 1 FROM tiers WHERE id=? AND company_id=?", (tiers_id, company_id)
             ).fetchone():
                 raise AccountingValidationError("Invalid third party for company.")
-            clean_lines.append(
-                {
-                    "line_no": len(clean_lines) + 1,
-                    "account_code": code,
-                    "tiers_id": line.get("tiers_id") or None,
-                    "label": str(line.get("label") or description or "").strip(),
-                    "debit": debit,
-                    "credit": credit,
-                }
+            line.update(
+                line_no=number,
+                account_code=code,
+                tiers_id=tiers_id,
+                label=str(line.get("label") or description or "").strip(),
             )
-            total_debit = round(total_debit + debit, 2)
-            total_credit = round(total_credit + credit, 2)
-
-        if len(clean_lines) < 2:
-            raise AccountingValidationError("err_min_lines")
-        if abs(total_debit - total_credit) >= 0.005:
-            raise AccountingValidationError("err_unbalanced")
 
         if entry_id is None:
             entry_number = self._next_entry_number(fiscal_year_id, journal["code"], fy["year_label"])
@@ -683,8 +686,8 @@ class Database:
                     reference.strip(),
                     description.strip(),
                     status,
-                    total_debit,
-                    total_credit,
+                    stored_total,
+                    stored_total,
                 ),
             )
             entry_id = int(cur.lastrowid)
@@ -707,8 +710,8 @@ class Database:
                     reference.strip(),
                     description.strip(),
                     status,
-                    total_debit,
-                    total_credit,
+                    stored_total,
+                    stored_total,
                     entry_id,
                 ),
             )
@@ -804,6 +807,7 @@ class Database:
         data["lines"] = [dict(l) for l in lines]
         return data
 
+    @_atomic_write
     def validate_entry(self, entry_id: int) -> None:
         entry = self.get_entry(entry_id)
         if not entry:
@@ -811,8 +815,12 @@ class Database:
         fy = self.get_fiscal_year(entry["fiscal_year_id"])
         if fy and fy["is_closed"]:
             raise AccountingValidationError("err_closed_year")
+        # Existing drafts may have been written by an older application.
+        _, stored_total = prepare_entry_amounts(entry["lines"])
+        total = to_centimes(stored_total)
+        if to_centimes(entry["total_debit"]) != total or to_centimes(entry["total_credit"]) != total:
+            raise AccountingValidationError("Stored entry totals disagree with its lines.")
         self.conn.execute("UPDATE entries SET status = 'validated' WHERE id = ?", (entry_id,))
-        self.conn.commit()
 
     def delete_entry(self, entry_id: int) -> None:
         entry = self.get_entry(entry_id)

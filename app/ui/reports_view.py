@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -275,9 +277,9 @@ class GrandLivreView(QWidget):
                 str(r[2]),
                 str(r[3]),
                 str(r[4]),
-                fmt_amount(r[5]) if isinstance(r[5], (int, float)) else str(r[5]),
-                fmt_amount(r[6]) if isinstance(r[6], (int, float)) else str(r[6]),
-                fmt_amount(r[7]) if isinstance(r[7], (int, float)) else str(r[7]),
+                fmt_amount(r[5]) if isinstance(r[5], (int, float, Decimal)) else str(r[5]),
+                fmt_amount(r[6]) if isinstance(r[6], (int, float, Decimal)) else str(r[6]),
+                fmt_amount(r[7]) if isinstance(r[7], (int, float, Decimal)) else str(r[7]),
             ]
             for r in rows
         ]
