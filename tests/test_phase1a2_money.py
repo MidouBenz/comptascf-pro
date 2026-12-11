@@ -1,6 +1,7 @@
 """Phase 1A.2 money contracts and synthetic posting/report regressions."""
 
 from decimal import Decimal, localcontext
+import sqlite3
 
 import pytest
 from openpyxl import Workbook
@@ -80,14 +81,15 @@ def test_exact_balancing_and_atomic_edit(books):
         (["0.301"], ["0.30"], "fractional"),
         ([-1], [-1], "non-negative"),
         (["10000000000000000", "0.01"], ["10000000000000000"], "err_unbalanced"),
-        (["10000000000000000.01"], ["10000000000000000.01"], "REAL"),
-        (["10000000000000000", "0.01"], ["10000000000000000", "0.01"], "REAL"),
         (["50000000000000000"] * 2, ["50000000000000000"] * 2, "64-bit"),
     ]:
         with pytest.raises(AccountingValidationError, match=error):
             post(debits, credits, entry_id=eid)
         assert db.get_entry(eid) == before
         assert not db.conn.in_transaction
+    for amounts in (["10000000000000000.01"], ["10000000000000000", "0.01"]):
+        post(amounts, amounts, entry_id=eid, status="draft")
+        assert db.get_entry(eid)["total_debit"] == Decimal("10000000000000000.01")
     db.validate_entry(eid)
     assert db.get_entry(eid)["status"] == "validated"
     assert len(db.get_entries(year)) == 1
@@ -97,16 +99,24 @@ def test_legacy_draft_is_rechecked_without_rewriting(books):
     db, _, year, post = books
     eid = post([1], [1], status="draft")
     with db.conn:
-        db.conn.execute("UPDATE entries SET total_debit=1.01 WHERE id=?", (eid,))
+        db.conn.execute("UPDATE entries SET total_debit_centimes=101 WHERE id=?", (eid,))
     with pytest.raises(AccountingValidationError, match="totals"):
         db.validate_entry(eid)
-    with db.conn:
-        db.conn.execute("UPDATE entry_lines SET debit=1.001 WHERE entry_id=? AND line_no=1", (eid,))
     before = db.get_entry(eid)
-    with pytest.raises(AccountingValidationError, match="fractional"):
-        db.validate_entry(eid)
-    with pytest.raises(AccountingValidationError, match="line 1.*fractional"):
+    with pytest.raises(sqlite3.IntegrityError), db.conn:
+        db.conn.execute("UPDATE entry_lines SET debit_centimes=100.1 WHERE entry_id=? AND line_no=1", (eid,))
+    # Simulate on-disk corruption to exercise the independent reporting check.
+    db.conn.execute("PRAGMA ignore_check_constraints=ON")
+    with db.conn:
+        db.conn.execute("UPDATE entry_lines SET debit_centimes=100.1 WHERE entry_id=? AND line_no=1", (eid,))
+    with pytest.raises(AccountingValidationError, match="line 1.*integer centimes"):
         AccountingEngine(db).get_tcr(year, include_drafts=True)
+    with pytest.raises(AccountingValidationError, match="integer centimes"):
+        db.validate_entry(eid)
+    assert db.conn.execute("SELECT status FROM entries WHERE id=?", (eid,)).fetchone()[0] == "draft"
+    with db.conn:
+        db.conn.execute("UPDATE entry_lines SET debit_centimes=100 WHERE entry_id=? AND line_no=1", (eid,))
+    db.conn.execute("PRAGMA ignore_check_constraints=OFF")
     assert db.get_entry(eid) == before
     assert before["status"] == "draft"
 
@@ -130,20 +140,23 @@ def test_reports_accumulate_centimes_beside_large_balance(books):
         sheet = engine.get_bilan(year)
         assert sheet["balanced"] and sheet["total_actif_net"] == sheet["total_passif"] == expected
 
-    with pytest.raises(AccountingValidationError, match="REAL"):
-        engine.close_fiscal_year(company, year)
-    assert [fy["id"] for fy in db.get_fiscal_years(company)] == [year]
-    assert not db.get_fiscal_year(year)["is_closed"]
+    next_year = engine.close_fiscal_year(company, year)
+    opening = engine.get_trial_balance(company, next_year)["totals"]
+    assert opening["opening_debit"] == opening["opening_credit"] == expected
+    assert db.get_fiscal_year(year)["is_closed"]
 
 
 def test_demo_results(tmp_path):
     db = Database(tmp_path / "demo.db")
     try:
-        _, year = db.ensure_initial_data()
+        company, year = db.ensure_initial_data()
         engine = AccountingEngine(db)
         assert engine.get_tcr(year)["net_result"] == Decimal("202200.00")
         sheet = engine.get_bilan(year)
         assert sheet["total_actif_net"] == sheet["total_passif"] == Decimal("3321200.00")
+        totals = engine.get_trial_balance(company, year)["totals"]
+        for period, expected in (("opening", "2200000.00"), ("period", "4307000.00"), ("closing", "4069000.00")):
+            assert totals[period + "_debit"] == totals[period + "_credit"] == Decimal(expected)
     finally:
         db.close()
 

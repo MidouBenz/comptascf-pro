@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.database import AccountingValidationError, Database, prepare_entry_amounts
-from app.money import ZERO, MoneyError, exact_calculation, validate_amount
+from app.money import ZERO, MoneyError, dzd_row, exact_calculation
 
 
 class AccountingEngine:
@@ -28,7 +28,7 @@ class AccountingEngine:
     ) -> list[dict[str, Any]]:
         query = """
             SELECT el.id, el.entry_id, el.line_no, el.account_code, el.tiers_id,
-                   el.label, el.debit, el.credit,
+                   el.label, el.debit_centimes, el.credit_centimes,
                    e.entry_number, e.entry_date, e.reference, e.description, e.status,
                    j.code AS journal_code, j.journal_type,
                    t.code AS tiers_code, t.name AS tiers_name
@@ -50,13 +50,11 @@ class AccountingEngine:
         query += " ORDER BY el.account_code ASC, e.entry_date ASC, e.id ASC, el.line_no ASC"
         lines = []
         for row in self.db.conn.execute(query, params):
-            line = dict(row)
             try:
-                line["debit"] = validate_amount(line["debit"])
-                line["credit"] = validate_amount(line["credit"])
+                line = dzd_row(row, ("debit", "credit"))
             except MoneyError as exc:
                 raise AccountingValidationError(
-                    f"Entry {line['entry_number']}, line {line['line_no']}: {exc}"
+                    f"Entry {row['entry_number']}, line {row['line_no']}: {exc}"
                 ) from exc
             lines.append(line)
         return lines
@@ -668,7 +666,7 @@ class AccountingEngine:
                     }
                 )
 
-        # A report balance can exceed what a single legacy opening entry can store.
+        # A report balance can exceed what a single opening entry can store.
         if len(an_lines) >= 2:
             prepare_entry_amounts(an_lines)
 

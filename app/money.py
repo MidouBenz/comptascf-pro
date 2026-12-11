@@ -111,10 +111,9 @@ def compare(left: object, right: object) -> int:
     return (a > b) - (a < b)
 
 
-def legacy_real(centimes: int) -> float:
-    """Bind to SQLite REAL only if reading the float back preserves the centimes."""
-    amount = from_centimes(centimes)
-    value = float(amount)
-    if as_decimal(value) != amount:
-        raise MoneyError("SQLite REAL cannot preserve this amount to the centime.")
-    return value
+def dzd_row(row, fields: tuple[str, ...]) -> dict:
+    """Expose stored centimes under the public Decimal DZD keys."""
+    data = dict(row)
+    for field in fields:
+        data[field] = from_centimes(data.pop(field + "_centimes"))
+    return data

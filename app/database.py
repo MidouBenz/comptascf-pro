@@ -8,7 +8,8 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from app.money import MoneyError, legacy_real, to_centimes
+from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
+from app.schema import initialize
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
 
 
@@ -16,8 +17,8 @@ class AccountingValidationError(ValueError):
     """Raised when an accounting rule or constraint is violated."""
 
 
-def prepare_entry_amounts(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
-    """Check balance in centimes and prepare values for the legacy REAL columns."""
+def prepare_entry_amounts(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Check balance in centimes and prepare values for INTEGER storage."""
     debit_total = credit_total = 0
     prepared = []
     try:
@@ -29,14 +30,16 @@ def prepare_entry_amounts(lines: list[dict[str, Any]]) -> tuple[list[dict[str, A
             if debit and credit:
                 raise AccountingValidationError("A line cannot have both Debit and Credit > 0.")
             if debit or credit:
-                prepared.append({**line, "debit": legacy_real(debit), "credit": legacy_real(credit)})
+                prepared.append({**line, "debit_centimes": debit, "credit_centimes": credit})
                 debit_total += debit
                 credit_total += credit
         if len(prepared) < 2:
             raise AccountingValidationError("err_min_lines")
         if debit_total != credit_total:
             raise AccountingValidationError("err_unbalanced")
-        return prepared, legacy_real(debit_total)
+        if debit_total > MAX_CENTIMES:
+            raise MoneyError("Entry total exceeds the signed 64-bit centime range.")
+        return prepared, debit_total
     except MoneyError as exc:
         raise AccountingValidationError(str(exc)) from exc
 
@@ -83,123 +86,14 @@ class Database:
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON;")
-        self._init_schema()
-        from app.integrity_guards import install_guards
-        install_guards(self.conn)
+        try:
+            initialize(self.conn)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         self.conn.close()
-
-    def _init_schema(self) -> None:
-        cur = self.conn.cursor()
-        cur.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS companies (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                code TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                nif TEXT DEFAULT '',
-                nis TEXT DEFAULT '',
-                rc TEXT DEFAULT '',
-                ai TEXT DEFAULT '',
-                address TEXT DEFAULT '',
-                activity TEXT DEFAULT '',
-                currency TEXT DEFAULT 'DZD',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS fiscal_years (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-                year_label TEXT NOT NULL,
-                start_date TEXT NOT NULL,
-                end_date TEXT NOT NULL,
-                is_closed INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(company_id, year_label)
-            );
-
-            CREATE TABLE IF NOT EXISTS accounts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-                code TEXT NOT NULL,
-                label_ar TEXT NOT NULL DEFAULT '',
-                label_fr TEXT NOT NULL DEFAULT '',
-                label_en TEXT NOT NULL DEFAULT '',
-                class_num INTEGER NOT NULL,
-                parent_code TEXT DEFAULT '',
-                account_type TEXT NOT NULL DEFAULT 'detail',
-                normal_side TEXT NOT NULL DEFAULT 'D',
-                is_tiers_required INTEGER NOT NULL DEFAULT 0,
-                is_active INTEGER NOT NULL DEFAULT 1,
-                UNIQUE(company_id, code)
-            );
-
-            CREATE TABLE IF NOT EXISTS tiers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-                code TEXT NOT NULL,
-                name TEXT NOT NULL,
-                tiers_type TEXT NOT NULL DEFAULT 'client',
-                nif TEXT DEFAULT '',
-                rc TEXT DEFAULT '',
-                phone TEXT DEFAULT '',
-                address TEXT DEFAULT '',
-                account_code TEXT NOT NULL DEFAULT '411',
-                UNIQUE(company_id, code)
-            );
-
-            CREATE TABLE IF NOT EXISTS journals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-                code TEXT NOT NULL,
-                name_ar TEXT NOT NULL DEFAULT '',
-                name_fr TEXT NOT NULL DEFAULT '',
-                name_en TEXT NOT NULL DEFAULT '',
-                journal_type TEXT NOT NULL DEFAULT 'general',
-                counterpart_account TEXT DEFAULT '',
-                UNIQUE(company_id, code)
-            );
-
-            CREATE TABLE IF NOT EXISTS entries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-                fiscal_year_id INTEGER NOT NULL REFERENCES fiscal_years(id) ON DELETE CASCADE,
-                journal_id INTEGER NOT NULL REFERENCES journals(id),
-                entry_number TEXT NOT NULL,
-                entry_date TEXT NOT NULL,
-                reference TEXT DEFAULT '',
-                description TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'validated',
-                total_debit REAL NOT NULL DEFAULT 0.0,
-                total_credit REAL NOT NULL DEFAULT 0.0,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(fiscal_year_id, entry_number)
-            );
-
-            CREATE TABLE IF NOT EXISTS entry_lines (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-                line_no INTEGER NOT NULL,
-                account_code TEXT NOT NULL,
-                tiers_id INTEGER REFERENCES tiers(id) ON DELETE SET NULL,
-                label TEXT NOT NULL DEFAULT '',
-                debit REAL NOT NULL DEFAULT 0.0,
-                credit REAL NOT NULL DEFAULT 0.0
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_accounts_company_code ON accounts(company_id, code);
-            CREATE INDEX IF NOT EXISTS idx_entries_fy_date ON entries(fiscal_year_id, entry_date);
-            CREATE INDEX IF NOT EXISTS idx_lines_entry ON entry_lines(entry_id);
-            CREATE INDEX IF NOT EXISTS idx_lines_account ON entry_lines(account_code);
-            """
-        )
-        self.conn.commit()
 
     def ensure_initial_data(self) -> tuple[int, int]:
         """Ensure at least one demo dossier exists on first launch."""
@@ -674,7 +568,7 @@ class Database:
                 """
                 INSERT INTO entries(
                     company_id, fiscal_year_id, journal_id, entry_number,
-                    entry_date, reference, description, status, total_debit, total_credit
+                    entry_date, reference, description, status, total_debit_centimes, total_credit_centimes
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -701,7 +595,7 @@ class Database:
                 """
                 UPDATE entries SET
                     journal_id = ?, entry_date = ?, reference = ?, description = ?,
-                    status = ?, total_debit = ?, total_credit = ?
+                    status = ?, total_debit_centimes = ?, total_credit_centimes = ?
                 WHERE id = ?
                 """,
                 (
@@ -720,7 +614,7 @@ class Database:
         for ln in clean_lines:
             self.conn.execute(
                 """
-                INSERT INTO entry_lines(entry_id, line_no, account_code, tiers_id, label, debit, credit)
+                INSERT INTO entry_lines(entry_id, line_no, account_code, tiers_id, label, debit_centimes, credit_centimes)
                 VALUES(?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
@@ -729,8 +623,8 @@ class Database:
                     ln["account_code"],
                     ln["tiers_id"],
                     ln["label"],
-                    ln["debit"],
-                    ln["credit"],
+                    ln["debit_centimes"],
+                    ln["credit_centimes"],
                 ),
             )
         return entry_id
@@ -776,7 +670,7 @@ class Database:
             query += " AND (e.entry_number LIKE ? OR e.reference LIKE ? OR e.description LIKE ?)"
             params.extend([s, s, s])
         query += " ORDER BY e.entry_date DESC, e.id DESC"
-        return [dict(r) for r in self.conn.execute(query, params).fetchall()]
+        return [dzd_row(r, ("total_debit", "total_credit")) for r in self.conn.execute(query, params)]
 
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         row = self.conn.execute(
@@ -791,7 +685,7 @@ class Database:
         ).fetchone()
         if not row:
             return None
-        data = dict(row)
+        data = dzd_row(row, ("total_debit", "total_credit"))
         lines = self.conn.execute(
             """
             SELECT el.*, a.label_ar, a.label_fr, a.label_en,
@@ -804,7 +698,7 @@ class Database:
             """,
             (data["company_id"], entry_id),
         ).fetchall()
-        data["lines"] = [dict(l) for l in lines]
+        data["lines"] = [dzd_row(line, ("debit", "credit")) for line in lines]
         return data
 
     @_atomic_write
@@ -816,8 +710,7 @@ class Database:
         if fy and fy["is_closed"]:
             raise AccountingValidationError("err_closed_year")
         # Existing drafts may have been written by an older application.
-        _, stored_total = prepare_entry_amounts(entry["lines"])
-        total = to_centimes(stored_total)
+        _, total = prepare_entry_amounts(entry["lines"])
         if to_centimes(entry["total_debit"]) != total or to_centimes(entry["total_credit"]) != total:
             raise AccountingValidationError("Stored entry totals disagree with its lines.")
         self.conn.execute("UPDATE entries SET status = 'validated' WHERE id = ?", (entry_id,))

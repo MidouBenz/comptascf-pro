@@ -57,6 +57,9 @@ def export_table_to_excel(
     numeric_cols = numeric_cols or set()
     for r in rows:
         for col_idx, val in enumerate(r, start=1):
+            # Excel preserves only 15 significant digits in numeric cells.
+            if isinstance(val, Decimal) and val.adjusted() >= 13:
+                val = format(val, "f")
             c = ws.cell(row=row_idx, column=col_idx, value=val)
             c.border = border
             if (col_idx - 1) in numeric_cols and isinstance(val, (int, float, Decimal)):
