@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.database import Database
+from app.schema import SchemaError
 from app.ui.main_window import MainWindow
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("ComptaSCF Pro")
-    db = Database()
+    try:
+        db = Database()
+    except SchemaError as exc:
+        QMessageBox.critical(None, "ComptaSCF Pro", str(exc))
+        return 1
     try:
         window = MainWindow(db)
         window.show()

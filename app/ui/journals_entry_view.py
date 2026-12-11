@@ -432,8 +432,8 @@ class JournalsEntryView(QWidget):
         account_code: str = "",
         tiers_id: int | None = None,
         label: str = "",
-        debit: float = 0.0,
-        credit: float = 0.0,
+        debit: Decimal = ZERO,
+        credit: Decimal = ZERO,
     ) -> None:
         self._suppress_totals = True
         r = self.lines_table.rowCount()
@@ -441,8 +441,8 @@ class JournalsEntryView(QWidget):
         self.lines_table.setCellWidget(r, 0, self._make_account_combo(account_code))
         self.lines_table.setCellWidget(r, 1, self._make_tiers_combo(tiers_id))
         self.lines_table.setItem(r, 2, QTableWidgetItem(label))
-        # Keep invalid legacy values visible so editing cannot silently round them.
-        def amount_text(value: float) -> str:
+        # Keep invalid input visible so editing cannot silently round it.
+        def amount_text(value: Decimal) -> str:
             try:
                 amount = parse_amount_cell(value)
             except MoneyError:

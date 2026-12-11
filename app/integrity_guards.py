@@ -1,8 +1,7 @@
-"""Additive SQLite guards for existing and new databases (no table rebuild).
-Existing records are not rewritten. Full schema migration is deferred.
-"""
+"""Phase 1A.1 SQLite integrity rules shared by startup and migration."""
 
-def install_guards(conn):
+
+def guard_rules():
     rules = [
         ('company_delete', 'DELETE', 'companies', 'EXISTS(SELECT 1 FROM entries WHERE company_id=OLD.id) OR EXISTS(SELECT 1 FROM fiscal_years WHERE company_id=OLD.id AND is_closed=1)'),
         ('year_delete', 'DELETE', 'fiscal_years', 'OLD.is_closed=1 OR EXISTS(SELECT 1 FROM entries WHERE fiscal_year_id=OLD.id)'),
@@ -23,7 +22,9 @@ def install_guards(conn):
             ('year_'+suffix, op, 'fiscal_years', f"{bad_date('NEW.start_date')} OR {bad_date('NEW.end_date')} OR NEW.start_date>NEW.end_date"),
             ('line_'+suffix, op, 'entry_lines', "NOT EXISTS(SELECT 1 FROM entries e JOIN accounts a ON a.company_id=e.company_id AND a.code=NEW.account_code WHERE e.id=NEW.entry_id AND a.account_type='detail') OR (NEW.tiers_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM entries e JOIN tiers t ON t.company_id=e.company_id WHERE e.id=NEW.entry_id AND t.id=NEW.tiers_id))"),
         ])
-    with conn:
-        conn.execute('BEGIN IMMEDIATE')
-        for name, op, table, condition in rules:
-            conn.execute(f"CREATE TRIGGER IF NOT EXISTS phase1a1_{name} BEFORE {op} ON {table} WHEN {condition} BEGIN SELECT RAISE(ABORT, 'Integrity guard: {name}'); END")
+    return rules
+
+
+def guard_statements():
+    for name, op, table, condition in guard_rules():
+        yield f"CREATE TRIGGER phase1a1_{name} BEFORE {op} ON {table} WHEN {condition} BEGIN SELECT RAISE(ABORT, 'Integrity guard: {name}'); END"

@@ -250,7 +250,6 @@ def test_iss009_invalid_entry_status_rejected(isolated_env):
         )
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-010: Schema uses SQLite REAL floats and Python float arithmetic instead of integer centimes / Decimal.")
 def test_iss010_monetary_storage_uses_exact_decimal_or_centimes(isolated_env):
     """Expected: monetary columns use exact integer minor units / Decimal, not IEEE-754 REAL."""
     db, _eng, cid, fy_id, journals = isolated_env
@@ -271,9 +270,12 @@ def test_iss010_monetary_storage_uses_exact_decimal_or_centimes(isolated_env):
         ],
     )
     entry = db.get_entry(eid)
-    assert col_types["debit"] == "INTEGER"
-    assert col_types["credit"] == "INTEGER"
+    assert col_types["debit_centimes"] == "INTEGER"
+    assert col_types["credit_centimes"] == "INTEGER"
     assert isinstance(entry["total_debit"], Decimal)
+    assert entry["total_debit"] == entry["total_credit"] == Decimal("19.99")
+    stored = db.conn.execute("SELECT debit_centimes, credit_centimes FROM entry_lines WHERE entry_id=? ORDER BY line_no", (eid,))
+    assert [tuple(r) for r in stored] == [(1999, 0), (0, 1999)]
 
 
 @pytest.mark.xfail(strict=True, reason="ISS-011: Unmapped SCF classes/accounts (e.g. 18x, 24x, 67x, 77x) break Bilan/TCR.")
