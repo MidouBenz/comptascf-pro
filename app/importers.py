@@ -219,14 +219,14 @@ def _entries(source, default_journal, default_date):
             prepare_entry_amounts(lines)
         except ValueError as exc:
             raise ExcelError("excel_amount", str(exc), n) from exc
-        # Interleaved copies can balance only at the end (D,D,C,C). Refuse
-        # repeated complete sets and ambiguous implicit debit/credit pairs.
-        counts = Counter((line["account_code"], line["tiers_code"], line["label"],
-                          line["debit"], line["credit"]) for line in lines)
-        debits = {line["debit"] for line in lines if line["debit"]}
-        credits = {line["credit"] for line in lines if line["credit"]}
-        if gcd(*counts.values()) > 1 or (not voucher["voucher_id"] and len(lines) > 2 and debits & credits):
-            raise ExcelError("excel_group", voucher["reference"], n)
+        # Only infer ambiguous boundaries when the workbook supplies no voucher ID.
+        if not voucher["voucher_id"]:
+            counts = Counter((line["account_code"], line["tiers_code"], line["label"],
+                              line["debit"], line["credit"]) for line in lines)
+            debits = {line["debit"] for line in lines if line["debit"]}
+            credits = {line["credit"] for line in lines if line["credit"]}
+            if gcd(*counts.values()) > 1 or (len(lines) > 2 and debits & credits):
+                raise ExcelError("excel_group", voucher["reference"], n)
     return list(groups.values())
 
 

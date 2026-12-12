@@ -34,9 +34,12 @@ have lost precision before saving.
 Legacy templates group adjacent rows by journal, date and reference. Repeat the
 same description. For distinct vouchers sharing that key, fill the optional
 `voucher_id` on every line with a distinct ID per voucher. An ID may interleave
-with others but must have consistent headers. Without IDs, a returning group,
-an already balanced prefix or a matching debit/credit pair inside a larger
-voucher is ambiguous. Repeated complete sets of identical lines are also rejected.
+with others but must have consistent headers. All rows with the same ID form
+one voucher. Each repeated line is preserved and counted in full. Identical
+complete vouchers under different IDs still cause the whole batch to fail.
+
+Without IDs, a returning group, an already balanced prefix, repeated complete
+line sets or a matching debit/credit pair inside a larger voucher are ambiguous.
 Review ambiguous rows and supply IDs for genuine groups. No parser can infer
 every intended split of an unmarked, interleaved set of lines.
 

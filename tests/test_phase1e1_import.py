@@ -172,6 +172,61 @@ def test_distinct_and_ambiguous_vouchers(isolated_env, tmp_path):
     assert len(db.get_entries(year)) == 3
 
 
+def test_explicit_compound_preserves_repeated_lines_and_rejects_replay(isolated_env, tmp_path):
+    db, _, company, year, _ = isolated_env
+    debit, credit = voucher(key="V-1")
+    path = excel(tmp_path, debit, debit, credit, credit)
+    assert load(db, company, year, path) == (1, [])
+    entry, = db.get_entries(year)
+    assert tuple(db.conn.execute("""SELECT total_debit_centimes, total_credit_centimes
+        FROM entries WHERE id=?""", (entry["id"],)).fetchone()) == (2468, 2468)
+    lines = db.conn.execute("""SELECT line_no, account_code, label, debit_centimes, credit_centimes
+        FROM entry_lines WHERE entry_id=? ORDER BY line_no""", (entry["id"],))
+    assert [tuple(line) for line in lines] == [
+        (1, "530", "Cash", 1234, 0), (2, "530", "Cash", 1234, 0),
+        (3, "512", "Bank", 0, 1234), (4, "512", "Bank", 0, 1234),
+    ]
+    before = snapshot(db.db_path)
+    reject(load(db, company, year, path), "duplicate file")
+    debit, credit = voucher(key="V-2")
+    reordered = excel(tmp_path, debit, credit, debit, credit)
+    reject(load(db, company, year, reordered), "duplicate voucher")
+    assert snapshot(db.db_path) == before
+
+
+def test_duplicate_compound_vouchers_with_different_ids_reject_whole_batch(isolated_env, tmp_path):
+    db, _, company, year, _ = isolated_env
+    first = voucher(key="V-1") * 2
+    second = voucher(key="V-2") * 2
+    path = excel(tmp_path, *voucher("NEW", key="V-0"), *first, *second)
+    before = snapshot(db.db_path)
+    reject(load(db, company, year, path), "duplicate voucher")
+    assert snapshot(db.db_path) == before
+
+
+def test_legacy_repeated_compound_without_matching_amounts_is_ambiguous(isolated_env, tmp_path):
+    db, _, company, year, _ = isolated_env
+    # Two copies of a split debit. No balanced prefix or equal debit/credit pair.
+    small = voucher(amount="1.01")[0]
+    large = voucher(amount="2.02")[0]
+    credit = voucher(amount="3.03")[1]
+    rows = [small, small, large, large, credit, credit]
+    path = excel(tmp_path, *(line[:-1] for line in rows), header=HEADER[:-1])
+    reject(load(db, company, year, path), "ambiguous")
+    assert not db.get_entries(year)
+
+
+def test_compound_fingerprint_distinguishes_line_multiplicity(isolated_env, tmp_path):
+    db, _, company, year, _ = isolated_env
+    # The same unique lines occur twice in one voucher and three times in the other.
+    path = excel(tmp_path, *(voucher(key="V-1") * 2), *(voucher(key="V-2") * 3))
+    assert load(db, company, year, path) == (2, [])
+    assert db.conn.execute("SELECT count(DISTINCT fingerprint) FROM import_vouchers").fetchone()[0] == 2
+    totals = db.conn.execute("""SELECT count(*), sum(debit_centimes), sum(credit_centimes)
+        FROM entry_lines GROUP BY entry_id ORDER BY entry_id""")
+    assert [tuple(row) for row in totals] == [(4, 2468, 2468), (6, 3702, 3702)]
+
+
 def test_scope_and_historical_conflict(isolated_env, tmp_path):
     db, _, company, year, journals = isolated_env
     other = db.create_company("OTHER", "Other")
