@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import sqlite3
 from unicodedata import normalize
 
+from app.context import AccountingValidationError, require_company, require_year, scoped_read
 from app.database import LinePartyError, _atomic_write
 from app.excel_rows import ExcelError
 from app.import_history import consistent_history
@@ -88,7 +90,7 @@ def _entries(db, company, year, rows, digest, accounts):
     for entry in db.conn.execute("""SELECT id,entry_date,journal_id,reference FROM entries
             WHERE company_id=? AND fiscal_year_id=?""", scope):
         if (entry["entry_date"], entry["journal_id"], _canonical(entry["reference"])) in candidates:
-            if fingerprint(db.get_entry(entry["id"])) in seen:
+            if fingerprint(db.get_entry(entry["id"], company_id=company, fiscal_year_id=year["id"])) in seen:
                 raise ExcelError("excel_conflict", f"#{entry['id']} {entry['reference']}")
     return records
 
@@ -137,15 +139,22 @@ def _masters(db, mode, company, rows, accounts):
     return prior
 
 
+@scoped_read
+def import_scope(db, mode, company_id, fiscal_year_id):
+    if mode not in ("entries", "accounts", "tiers"):
+        raise ExcelError("excel_invalid", "mode")
+    company = require_company(db.conn, company_id)
+    year = None
+    if mode == "entries" or fiscal_year_id is not None:
+        year = require_year(db.conn, fiscal_year_id, company_id)
+    return company, year
+
+
+@scoped_read
 def validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows):
-    company = db.get_company(company_id)
-    year = db.get_fiscal_year(fiscal_year_id) if fiscal_year_id is not None else None
-    if not company or (fiscal_year_id is not None and (not year or year["company_id"] != company_id)):
-        raise ExcelError("excel_scope")
+    company, year = import_scope(db, mode, company_id, fiscal_year_id)
     accounts = {a["code"]: a for a in db.get_accounts(company_id)}
     if mode == "entries":
-        if not year:
-            raise ExcelError("excel_scope")
         if year["is_closed"]:
             raise ExcelError("err_closed_year")
         if status not in ("draft", "validated"):
@@ -159,6 +168,11 @@ def validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows):
 @_atomic_write
 def commit_batch(db, plan):
     """BEGIN IMMEDIATE and one audit token cover revalidation through history persistence."""
+    confirmed = db._import_previews.get(plan.token)
+    if confirmed != plan:
+        raise ExcelError("excel_changed")
+    # Use the private copy throughout the writer, never caller-owned mutable rows.
+    plan = confirmed
     context = validate_batch(db, plan.mode, plan.company_id, plan.fiscal_year_id, plan.status,
                              plan.file_sha256, plan.rows)
     if context != plan.context:
@@ -179,7 +193,7 @@ def commit_batch(db, plan):
                 vouchers.append((operation, plan.company_id, year, entry, identity))
         except LinePartyError as exc:
             raise ExcelError(exc.key, exc.code, item["lines"][exc.line - 1]["row"]) from exc
-        except Exception as exc:
+        except (AccountingValidationError, sqlite3.IntegrityError) as exc:
             raise ExcelError("excel_failed", str(exc), n) from exc
     saved = db.conn.execute("""INSERT INTO import_batches
         (operation_id,company_id,fiscal_year_id,import_type,file_sha256,record_count) VALUES(?,?,?,?,?,?)""",

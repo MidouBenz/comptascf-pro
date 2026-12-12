@@ -30,6 +30,7 @@ from app.closing import ClosingError, next_period
 from app.database import Database
 from app.i18n import fmt_amount, tr
 from app.money import from_centimes
+from app.ui.context import accepted, selection, unchanged
 
 
 class CompanyDialog(QDialog):
@@ -206,10 +207,10 @@ class DossiersView(QWidget):
         root.addWidget(splitter, 1)
 
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
+        self._revision = object()
         self.company_id = company_id
         self.fiscal_year_id = fiscal_year_id
-        if not self.selected_company_id:
-            self.selected_company_id = company_id
+        self.selected_company_id = company_id
         self.lang = lang
         self.retranslate()
         self.refresh_data()
@@ -257,6 +258,7 @@ class DossiersView(QWidget):
             for idx, it in enumerate(items):
                 self.comp_table.setItem(r, idx, it)
         if companies:
+            self.selected_company_id = companies[selected_row]["id"]
             self.comp_table.selectRow(selected_row)
             self._load_fiscal_years(companies[selected_row]["id"])
 
@@ -293,7 +295,7 @@ class DossiersView(QWidget):
 
     def _add_company(self) -> None:
         dlg = CompanyDialog(self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             vals = dlg.values()
             if not vals["code"] or not vals["name"]:
                 QMessageBox.warning(self, tr("warning", self.lang), "Code and Name are required.")
@@ -305,8 +307,8 @@ class DossiersView(QWidget):
                 fy_id = self.db.create_fiscal_year(cid, "2026", "2026-01-01", "2026-12-31")
                 self.selected_company_id = cid
                 self.on_context_changed(cid, fy_id)
-            except Exception as exc:
-                QMessageBox.critical(self, tr("error", self.lang), str(exc))
+            except (ValueError, sqlite3.Error) as exc:
+                QMessageBox.critical(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _edit_company(self) -> None:
         if not self.selected_company_id:
@@ -315,7 +317,7 @@ class DossiersView(QWidget):
         if not comp:
             return
         dlg = CompanyDialog(self.lang, comp, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             vals = dlg.values()
             if not vals["code"] or not vals["name"]:
                 return
@@ -323,8 +325,8 @@ class DossiersView(QWidget):
                 self.db.update_company(self.selected_company_id, **vals)
                 self.refresh_data()
                 self.on_context_changed(self.company_id, self.fiscal_year_id)
-            except Exception as exc:
-                QMessageBox.critical(self, tr("error", self.lang), str(exc))
+            except (ValueError, sqlite3.Error) as exc:
+                QMessageBox.critical(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _delete_company(self) -> None:
         companies = self.db.get_companies()
@@ -333,16 +335,17 @@ class DossiersView(QWidget):
             return
         if not self.selected_company_id:
             return
+        initial = selection(self)
         ans = QMessageBox.question(self, tr("confirm", self.lang), tr("delete", self.lang) + "?")
-        if ans == QMessageBox.StandardButton.Yes:
+        if ans == QMessageBox.StandardButton.Yes and unchanged(self, initial):
             try:
                 self.db.delete_company(self.selected_company_id)
             except (ValueError, sqlite3.IntegrityError) as exc:
-                QMessageBox.warning(self, tr("warning", self.lang), str(exc))
+                QMessageBox.warning(self, tr("warning", self.lang), tr(str(exc), self.lang))
                 return
             rem = self.db.get_companies()[0]
             fys = self.db.get_fiscal_years(rem["id"])
-            fy_id = fys[0]["id"] if fys else self.db.create_fiscal_year(rem["id"], "2026", "2026-01-01", "2026-12-31")
+            fy_id = fys[0]["id"] if fys else 0
             self.selected_company_id = rem["id"]
             self.on_context_changed(rem["id"], fy_id)
 
@@ -350,7 +353,7 @@ class DossiersView(QWidget):
         if not self.selected_company_id:
             return
         dlg = FiscalYearDialog(self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 fy_id = self.db.create_fiscal_year(
                     self.selected_company_id,
@@ -359,12 +362,16 @@ class DossiersView(QWidget):
                     dlg.end_edit.text().strip(),
                 )
                 self.on_context_changed(self.selected_company_id, fy_id)
-            except Exception as exc:
-                QMessageBox.critical(self, tr("error", self.lang), str(exc))
+            except (ValueError, sqlite3.Error) as exc:
+                QMessageBox.critical(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _activate_selected(self) -> None:
         row = self.fy_table.currentRow()
-        if row < 0 or not self.selected_company_id:
+        if not self.selected_company_id:
+            return
+        if row < 0:
+            if not self.fy_table.rowCount():
+                self.on_context_changed(self.selected_company_id, 0)
             return
         fy_id = int(self.fy_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         self.on_context_changed(self.selected_company_id, fy_id)
@@ -385,7 +392,8 @@ class DossiersView(QWidget):
         lang = self.lang
         heading = ""
         try:
-            year = self.db.get_fiscal_year(source)
+            initial = selection(self)
+            year = self.db.get_fiscal_year(source, company_id=company)
             owner = self.db.get_company(company)
             if year and owner and year["company_id"] == company:
                 heading = f"{owner['name']} · {year['year_label']}"
@@ -402,7 +410,7 @@ class DossiersView(QWidget):
             prompt.setInformativeText(summary + "\n\n" + tr("close_year_confirm", lang))
             prompt.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
             prompt.setDefaultButton(QMessageBox.StandardButton.Cancel)
-            if prompt.exec() != QMessageBox.StandardButton.Yes:
+            if prompt.exec() != QMessageBox.StandardButton.Yes or not unchanged(self, initial):
                 return
             destination = self.engine.close_fiscal_year(company, source, confirmed=plan)
         except Exception as exc:

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from app.accounting_engine import AccountingEngine
 from app.database import Database
 from app.i18n import fmt_amount, tr
+from app.ui.context import report_context, report_refresh
 from app.ui.icons import apply_card_shadow, svg_icon, svg_pixmap
 
 
@@ -402,10 +403,17 @@ class DashboardView(QWidget):
             apply_card_shadow(card, dark=dark)
         self.refresh_data()
 
+    def _clear_report(self):
+        self.hero_sub_lbl.clear()
+        self.recent_table.setRowCount(0)
+        self.class_table.setRowCount(0)
+        self.bar_chart.set_data([])
+        self.donut_chart.set_data([], "")
+        for _, value, *_ in self.kpi_cards:
+            value.clear()
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
         self.retranslate()
         self.refresh_data()
 
@@ -440,11 +448,12 @@ class DashboardView(QWidget):
             tr("credit", self.lang),
         ])
 
+    @report_refresh
     def refresh_data(self) -> None:
         if not self.company_id or not self.fiscal_year_id:
             return
         comp = self.db.get_company(self.company_id)
-        fy = self.db.get_fiscal_year(self.fiscal_year_id)
+        fy = self.db.get_fiscal_year(self.fiscal_year_id, company_id=self.company_id)
         if comp and fy:
             self.hero_sub_lbl.setText(
                 f"{comp['name']}  •  {tr('active_year', self.lang)}: {fy['year_label']}  •  NIF: {comp['nif']}"
@@ -503,7 +512,7 @@ class DashboardView(QWidget):
         self.donut_chart.set_data(slices, "SCF\n1 - 7", dark=dark)
 
         # Recent entries
-        entries = self.db.get_entries(self.fiscal_year_id)[:10]
+        entries = self.db.get_entries(self.fiscal_year_id, company_id=self.company_id)[:10]
         self.recent_table.setRowCount(len(entries))
         for r, e in enumerate(entries):
             self.recent_table.setRowHeight(r, 34)

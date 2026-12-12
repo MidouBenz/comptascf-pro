@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.audit import EVENT_TYPES, history
+from app.context import scoped_read
 from app.i18n import tr
 
 
@@ -37,6 +38,7 @@ class AuditView(QWidget):
             filters.addWidget(label, i // 3, i % 3 * 2)
             filters.addWidget(widget, i // 3, i % 3 * 2 + 1)
         self.company.currentIndexChanged.connect(self._years)
+        self.year.currentIndexChanged.connect(self._first)
         self.apply = QPushButton()
         self.apply.clicked.connect(self._first)
         filters.addWidget(self.apply, 0, 6, 2, 1)
@@ -89,6 +91,7 @@ class AuditView(QWidget):
             self.event.addItem(self._event_name(code), code)
         self.refresh_data()
 
+    @scoped_read
     def refresh_data(self):
         self.company.blockSignals(True)
         self.company.clear()
@@ -98,11 +101,13 @@ class AuditView(QWidget):
             WHERE NOT EXISTS (SELECT 1 FROM companies WHERE id=a.company_id) ORDER BY 1
         """):
             self.company.addItem(f"#{cid} {name or ''}", cid)
-        self.company.setCurrentIndex(max(0, self.company.findData(self.company_id)))
+        self.company.setCurrentIndex(self.company.findData(self.company_id))
         self.company.blockSignals(False)
         self._years()
 
+    @scoped_read
     def _years(self):
+        self.year.blockSignals(True)
         self.year.clear()
         self.year.addItem(tr("all", self.lang), None)
         cid = self.company.currentData()
@@ -113,6 +118,7 @@ class AuditView(QWidget):
             ORDER BY 1 DESC
         """, (cid, cid)):
             self.year.addItem(f"#{year} {label or ''}", year)
+        self.year.blockSignals(False)
         self._first()
 
     def _first(self):

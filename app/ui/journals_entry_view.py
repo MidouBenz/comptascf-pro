@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -29,11 +28,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.context import ContextError, snapshot
 from app.database import AccountingValidationError, Database, LinePartyError
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, journal_name, tr
 from app.money import ZERO, MoneyError, exact_calculation, parse_amount_cell
 from app.reversals import valid_reason
+from app.ui.context import accepted, selection, unchanged, export_file, handle_context_error
 from app.ui.icons import svg_icon
 from app.ui.import_dialog import ExcelImportDialog
 
@@ -322,14 +323,26 @@ class JournalsEntryView(QWidget):
         self.tabs.setCurrentIndex(0)
 
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
+        self._revision = object()
         self.company_id = company_id
         self.fiscal_year_id = fiscal_year_id
         self.lang = lang
-        self._reload_caches()
-        self.retranslate()
-        self.refresh_entries_list()
-        self.refresh_journals_table()
-        self._new_entry()
+        self.entries_table.setRowCount(0)
+        with snapshot(self.db.conn):
+            try:
+                if type(fiscal_year_id) is not int or fiscal_year_id != 0:
+                    self.db.get_fiscal_year(fiscal_year_id, company_id=company_id)
+            except ContextError:
+                self.fiscal_year_id = 0
+            self.tabs.setTabEnabled(0, bool(self.fiscal_year_id))
+            self._reload_caches()
+            self.retranslate()
+            self._new_entry()
+            self.refresh_journals_table()
+            if self.fiscal_year_id:
+                self.refresh_entries_list()
+            elif fiscal_year_id != 0:
+                self.title_lbl.setText(tr("err_context", lang))
 
     def _reload_caches(self) -> None:
         if not self.company_id:
@@ -422,13 +435,17 @@ class JournalsEntryView(QWidget):
         ])
         self._update_totals_display()
 
+    @handle_context_error
     def refresh_entries_list(self) -> None:
         if not self.fiscal_year_id:
+            self.entries_table.setRowCount(0)
             return
+        self.entries_table.setRowCount(0)
         self._reload_caches()
         j_id = self.filter_journal.currentData()
         search = self.filter_search.text()
-        entries = self.db.get_entries(self.fiscal_year_id, journal_id=j_id, search=search)
+        entries = self.db.get_entries(self.fiscal_year_id, company_id=self.company_id,
+                                      journal_id=j_id, search=search)
         self.entries_table.blockSignals(True)
         self.entries_table.clearSelection()
         self.entries_table.setRowCount(len(entries))
@@ -645,9 +662,12 @@ class JournalsEntryView(QWidget):
         self.readonly_notice.setVisible(locked)
         self._refresh_reversal(locked)
 
+    def _entry_scope(self):
+        return dict(company_id=self.company_id, fiscal_year_id=self.fiscal_year_id)
+
     def _refresh_reversal(self, locked):
         eid = self.editing_entry_id
-        link = self.db.reversal_link(eid) if locked else None
+        link = self.db.reversal_link(eid, **self._entry_scope()) if locked else None
         self.linked_btn.setVisible(bool(link))
         self.reverse_btn.setVisible(locked and not link)
         self.reverse_btn.setEnabled(locked and not link and self.db.can_reverse_entry(
@@ -658,23 +678,25 @@ class JournalsEntryView(QWidget):
             number = link["reversal_number" if original else "original_number"]
             self.linked_btn.setText(tr(key, self.lang).format(number=number.replace("&", "&&")))
 
+    @handle_context_error
     def _view_linked_entry(self):
-        link = self.db.reversal_link(self.editing_entry_id)
+        link = self.db.reversal_link(self.editing_entry_id, **self._entry_scope())
         if link:
             original, reversal = link["original_entry_id"], link["reversal_entry_id"]
             self._load_entry(reversal if self.editing_entry_id == original else original)
             self.filter_search.clear()
             self.refresh_entries_list()
 
+    @handle_context_error
     def _reverse_selected(self):
         eid = self.editing_entry_id
         if not self.db.can_reverse_entry(self.company_id, self.fiscal_year_id, eid):
             self._show_entry_error(AccountingValidationError("err_reversal_invalid"))
             self._load_entry(eid)
             return
-        year = self.db.get_fiscal_year(self.fiscal_year_id)
-        dialog = ReversalDialog(self.db.get_entry(eid), year["end_date"], self.lang, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        year = self.db.get_fiscal_year(self.fiscal_year_id, company_id=self.company_id)
+        dialog = ReversalDialog(self.db.get_entry(eid, **self._entry_scope()), year["end_date"], self.lang, self)
+        if not accepted(self, dialog):
             return
         try:
             rid = self.db.reverse_entry(self.company_id, self.fiscal_year_id, eid,
@@ -697,7 +719,7 @@ class JournalsEntryView(QWidget):
 
     def _new_entry(self) -> None:
         self._begin_new_entry()
-        fy = self.db.get_fiscal_year(self.fiscal_year_id) if self.fiscal_year_id else None
+        fy = self.db.get_fiscal_year(self.fiscal_year_id, company_id=self.company_id) if self.fiscal_year_id else None
         today = QDate.currentDate()
         if fy:
             s_d = QDate.fromString(fy["start_date"], "yyyy-MM-dd")
@@ -717,10 +739,9 @@ class JournalsEntryView(QWidget):
             eid = int(self.entries_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
             self._load_entry(eid)
 
+    @handle_context_error
     def _load_entry(self, entry_id: int) -> None:
-        entry = self.db.get_entry(entry_id)
-        if not entry or entry["company_id"] != self.company_id or entry["fiscal_year_id"] != self.fiscal_year_id:
-            return
+        entry = self.db.get_entry(entry_id, **self._entry_scope())
         self.editing_entry_id = entry_id
         self.entry_no_lbl.setText(entry["entry_number"])
         j_idx = self.journal_combo.findData(entry["journal_id"])
@@ -807,7 +828,7 @@ class JournalsEntryView(QWidget):
         if eid is None:
             return
         try:
-            self.db.validate_entry(eid)
+            self.db.validate_entry(eid, **self._entry_scope())
             self.refresh_entries_list()
             self._load_entry(eid)
         except (AccountingValidationError, sqlite3.Error) as exc:
@@ -817,22 +838,21 @@ class JournalsEntryView(QWidget):
         eid = self.editing_entry_id
         if eid is None:
             return
+        initial = selection(self)
         ans = QMessageBox.question(self, tr("confirm", self.lang), tr("delete", self.lang) + "?")
-        if ans != QMessageBox.StandardButton.Yes:
+        if ans != QMessageBox.StandardButton.Yes or not unchanged(self, initial):
             return
         try:
-            self.db.delete_entry(eid)
+            self.db.delete_entry(eid, **self._entry_scope())
             self.refresh_entries_list()
             self._new_entry()
         except (AccountingValidationError, sqlite3.Error) as exc:
             self._show_entry_error(exc)
 
-    def _export_register_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "journal_entries.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
-        entries = self.db.get_entries(self.fiscal_year_id, journal_id=self.filter_journal.currentData(), search=self.filter_search.text())
-        comp = self.db.get_company(self.company_id)
+    @export_file("journal_entries.xlsx", cached=False)
+    def _export_register_excel(self, path, comp) -> None:
+        entries = self.db.get_entries(self.fiscal_year_id, company_id=self.company_id,
+                                      journal_id=self.filter_journal.currentData(), search=self.filter_search.text())
         cols = [
             tr("entry_number", self.lang),
             tr("entry_date", self.lang),
@@ -856,19 +876,11 @@ class JournalsEntryView(QWidget):
             numeric_cols={5, 6},
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _import_entries_excel(self) -> None:
-        dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="entries", lang=self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.refresh_entries_list()
-
-    def _export_register_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "journal_entries.pdf", "PDF (*.pdf)")
-        if not path:
-            return
-        entries = self.db.get_entries(self.fiscal_year_id, journal_id=self.filter_journal.currentData(), search=self.filter_search.text())
-        comp = self.db.get_company(self.company_id)
+    @export_file("journal_entries.pdf", cached=False)
+    def _export_register_pdf(self, path, comp) -> None:
+        entries = self.db.get_entries(self.fiscal_year_id, company_id=self.company_id,
+                                      journal_id=self.filter_journal.currentData(), search=self.filter_search.text())
         cols = [
             tr("entry_number", self.lang),
             tr("entry_date", self.lang),
@@ -892,11 +904,10 @@ class JournalsEntryView(QWidget):
             numeric_cols={5, 6},
             landscape=True,
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
     def _import_entries_excel(self) -> None:
         dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="entries", lang=self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             self.refresh_entries_list()
 
     # --- Journals Tab ---
@@ -915,7 +926,7 @@ class JournalsEntryView(QWidget):
 
     def _add_journal(self) -> None:
         dlg = JournalDialog(self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 self.db.upsert_journal(
                     self.company_id,
@@ -929,19 +940,20 @@ class JournalsEntryView(QWidget):
                 self._reload_caches()
                 self.retranslate()
                 self.refresh_journals_table()
-            except Exception as exc:
-                QMessageBox.warning(self, tr("error", self.lang), str(exc))
+            except (AccountingValidationError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
+    @handle_context_error
     def _edit_journal(self) -> None:
         row = self.j_table.currentRow()
         if row < 0:
             return
         jid = int(self.j_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
-        j = self.db.get_journal(jid)
+        j = self.db.get_journal(jid, company_id=self.company_id)
         if not j:
             return
         dlg = JournalDialog(self.lang, j, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             self.db.upsert_journal(
                 self.company_id,
                 j["code"],
@@ -961,9 +973,9 @@ class JournalsEntryView(QWidget):
             return
         jid = int(self.j_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         try:
-            self.db.delete_journal(jid)
+            self.db.delete_journal(jid, company_id=self.company_id)
             self._reload_caches()
             self.retranslate()
             self.refresh_journals_table()
         except AccountingValidationError as exc:
-            QMessageBox.warning(self, tr("error", self.lang), str(exc))
+            QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))

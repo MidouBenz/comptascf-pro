@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.context import ContextError
 from app.database import Database
 from app.excel_rows import ExcelError
 from app.i18n import fmt_amount, journal_name, tr
@@ -29,6 +30,7 @@ from app.importers import (
     preview_import,
 )
 from app.money import ZERO, exact_calculation
+from app.ui.context import selection, unchanged
 from app.ui.icons import svg_icon
 
 
@@ -45,6 +47,8 @@ class ExcelImportDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self._source_view = parent if hasattr(parent, "_revision") else None
+        self._selection = selection(parent) if self._source_view else None
         self.db = db
         self.company_id = company_id
         self.fiscal_year_id = fiscal_year_id
@@ -190,10 +194,16 @@ class ExcelImportDialog(QDialog):
         self.scope_lbl.clear()
         if not self.selected_path:
             return
+        if self._source_view and selection(self._source_view) != self._selection:
+            self.summary_lbl.setText(tr("err_context", self.lang))
+            return
         try:
             plan = preview_import(self.db, self.mode, self.company_id, self.selected_path, **self._options())
-        except Exception as exc:
-            error = exc if isinstance(exc, ExcelError) else ExcelError("excel_failed", str(exc))
+        except (ContextError, ExcelError, OSError) as exc:
+            if isinstance(exc, ContextError):
+                error = ExcelError("excel_scope")
+            else:
+                error = exc if isinstance(exc, ExcelError) else ExcelError("excel_failed", str(exc))
             self.summary_lbl.setStyleSheet("color: #DC2626; font-weight: 600;")
             self.summary_lbl.setText(error.message(self.lang))
             return
@@ -248,13 +258,18 @@ class ExcelImportDialog(QDialog):
         self._busy = True
         self.import_btn.setEnabled(False)
         try:
+            preview = self._preview
             message = f"{self.scope_lbl.text()}\n{self.summary_lbl.text()}\n\n{tr('excel_confirm', self.lang)}"
             buttons = QMessageBox.StandardButton
             if QMessageBox.question(self, self.windowTitle(), message, buttons.Yes | buttons.Cancel,
                                     buttons.Cancel) != buttons.Yes:
                 return
+            if self._source_view and not unchanged(self._source_view, self._selection):
+                self._preview = None
+                self.reject()
+                return
             count, errors = import_excel(self.db, self.mode, self.company_id, self.selected_path,
-                                         **self._options(), confirmed=self._preview, lang=self.lang)
+                                         **self._options(), confirmed=preview, lang=self.lang)
             self._preview = None
             if errors:
                 self._reload_preview()

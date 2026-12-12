@@ -24,9 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.accounting_engine import AccountingEngine
+from app.context import ContextError
 from app.database import Database
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import fmt_amount, is_rtl, tr
+from app.ui.context import report_context, report_refresh, export_file
 from app.ui.icons import svg_icon
 
 
@@ -105,10 +107,14 @@ class BilanView(QWidget):
         self.theme = theme
         self.refresh_data()
 
+    def _clear_report(self):
+        self._last_bilan = {}
+        self.actif_table.setRowCount(0)
+        self.passif_table.setRowCount(0)
+        self.eq_badge.clear()
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
         self.retranslate()
         self.refresh_data()
 
@@ -133,10 +139,11 @@ class BilanView(QWidget):
             tr("net_amount", self.lang),
         ])
 
+    @report_refresh
     def refresh_data(self) -> None:
         if not self.fiscal_year_id:
             return
-        bilan = self.engine.get_bilan(self.fiscal_year_id)
+        bilan = self.engine.get_bilan(self.fiscal_year_id, company_id=self.company_id)
         self._last_bilan = bilan
 
         if bilan["balanced"]:
@@ -228,11 +235,8 @@ class BilanView(QWidget):
             ])
         return cols, rows
 
-    def _export_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "bilan_scf.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("bilan_scf.xlsx")
+    def _export_excel(self, path, comp) -> None:
         cols, rows = self._export_rows()
         export_table_to_excel(
             path,
@@ -243,13 +247,9 @@ class BilanView(QWidget):
             numeric_cols={1, 2, 3, 5},
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _export_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "bilan_scf.pdf", "PDF (*.pdf)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("bilan_scf.pdf")
+    def _export_pdf(self, path, comp) -> None:
         cols, rows = self._export_rows()
         str_rows = [
             [
@@ -272,7 +272,6 @@ class BilanView(QWidget):
             numeric_cols={1, 2, 3, 5},
             landscape=True,
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
 
 class TcrView(QWidget):
@@ -323,10 +322,12 @@ class TcrView(QWidget):
         self.theme = theme
         self.refresh_data()
 
+    def _clear_report(self):
+        self._last_tcr = {}
+        self.table.setRowCount(0)
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
         self.retranslate()
         self.refresh_data()
 
@@ -342,10 +343,11 @@ class TcrView(QWidget):
             tr("amount", self.lang) + f" ({tr('currency_unit', self.lang)})",
         ])
 
+    @report_refresh
     def refresh_data(self) -> None:
         if not self.fiscal_year_id:
             return
-        tcr = self.engine.get_tcr(self.fiscal_year_id)
+        tcr = self.engine.get_tcr(self.fiscal_year_id, company_id=self.company_id)
         self._last_tcr = tcr
         items = tcr["items"]
         self.table.verticalHeader().setVisible(False)
@@ -369,11 +371,8 @@ class TcrView(QWidget):
             self.table.setItem(r, 0, lbl_it)
             self.table.setItem(r, 1, amt_it)
 
-    def _export_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "tcr_scf.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("tcr_scf.xlsx")
+    def _export_excel(self, path, comp) -> None:
         cols = [tr("rubrique", self.lang), tr("amount", self.lang)]
         rows = [[it.get(self.lang) or it["fr"], it["amount"]] for it in self._last_tcr.get("items", [])]
         export_table_to_excel(
@@ -385,13 +384,9 @@ class TcrView(QWidget):
             numeric_cols={1},
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _export_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "tcr_scf.pdf", "PDF (*.pdf)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("tcr_scf.pdf")
+    def _export_pdf(self, path, comp) -> None:
         cols = [tr("rubrique", self.lang), tr("amount", self.lang)]
         rows = [[it.get(self.lang) or it["fr"], fmt_amount(it["amount"])] for it in self._last_tcr.get("items", [])]
         export_html_to_pdf(
@@ -403,7 +398,6 @@ class TcrView(QWidget):
             lang=self.lang,
             numeric_cols={1},
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
 
 class G50View(QWidget):
@@ -475,12 +469,18 @@ class G50View(QWidget):
         self.theme = theme
         self.refresh_data()
 
+    def _clear_report(self):
+        self._report_rows = []
+        self._subtitle = ""
+        self._fy = None
+        self.month_combo.blockSignals(True)
+        self.month_combo.clear()
+        self.month_combo.blockSignals(False)
+        self.table.setRowCount(0)
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
-        fy = self.db.get_fiscal_year(fiscal_year_id)
-        self._fy = fy if fy and fy["company_id"] == company_id else None
+        self._fy = self.db.get_fiscal_year(fiscal_year_id, company_id=company_id)
         self.retranslate()
         self.refresh_data()
 
@@ -510,15 +510,17 @@ class G50View(QWidget):
         self._headers = [tr(label, self.lang) for _, label in self._columns]
         self.table.setHorizontalHeaderLabels(self._headers)
 
+    @report_refresh
     def refresh_data(self) -> None:
         self._report_rows = []
         self.table.setRowCount(0)
         self.xls_btn.setEnabled(False)
         self.pdf_btn.setEnabled(False)
-        if not self._fy:
-            return
+        if self._fy != self.db.get_fiscal_year(self.fiscal_year_id, company_id=self.company_id):
+            raise ContextError()
 
-        data = self.engine.get_g50_summary(self.fiscal_year_id, month=self.month_combo.currentData())
+        data = self.engine.get_g50_summary(self.fiscal_year_id, company_id=self.company_id,
+                                           month=self.month_combo.currentData())
         if not data["rows"]:
             return
 
@@ -566,26 +568,17 @@ class G50View(QWidget):
             for row in self._report_rows
         ]
 
-    def _export_excel(self) -> None:
-        if not self._report_rows:
-            return
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "g50_tva.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
+    @export_file("g50_tva.xlsx")
+    def _export_excel(self, path, comp) -> None:
         export_table_to_excel(
             path, "G50 TVA", [self.title_lbl.text(), self._subtitle],
             self._headers, self._report_rows,
             numeric_cols=set(range(1, len(self._columns))),
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _export_pdf(self) -> None:
-        if not self._report_rows:
-            return
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "g50_tva.pdf", "PDF (*.pdf)")
-        if not path:
-            return
+    @export_file("g50_tva.pdf")
+    def _export_pdf(self, path, comp) -> None:
         export_html_to_pdf(
             path, self.title_lbl.text(), self._subtitle,
             self._headers, self._formatted_rows(),
@@ -593,4 +586,3 @@ class G50View(QWidget):
             numeric_cols=set(range(1, len(self._columns))),
             landscape=True,
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")

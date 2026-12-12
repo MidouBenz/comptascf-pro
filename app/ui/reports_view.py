@@ -9,13 +9,11 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -27,6 +25,7 @@ from app.accounting_engine import AccountingEngine
 from app.database import Database
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, tr
+from app.ui.context import report_context, report_refresh, export_file
 from app.ui.icons import svg_icon
 
 
@@ -101,11 +100,15 @@ class GrandLivreView(QWidget):
         self.theme = theme
         self.refresh_data()
 
+    def _clear_report(self):
+        self._last_groups = []
+        self.from_date_edit.clear()
+        self.to_date_edit.clear()
+        self.table.setRowCount(0)
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
-        fy = self.db.get_fiscal_year(fiscal_year_id) if fiscal_year_id else None
+        fy = self.db.get_fiscal_year(fiscal_year_id, company_id=company_id) if fiscal_year_id else None
         if fy:
             self.from_date_edit.setText(fy["start_date"])
             self.to_date_edit.setText(fy["end_date"])
@@ -135,6 +138,7 @@ class GrandLivreView(QWidget):
             tr("running_balance", self.lang),
         ])
 
+    @report_refresh
     def refresh_data(self) -> None:
         if not self.company_id or not self.fiscal_year_id:
             return
@@ -247,11 +251,8 @@ class GrandLivreView(QWidget):
             ])
         return cols, rows
 
-    def _export_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "grand_livre.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("grand_livre.xlsx")
+    def _export_excel(self, path, comp) -> None:
         cols, rows = self._flat_export_rows()
         export_table_to_excel(
             path,
@@ -262,13 +263,9 @@ class GrandLivreView(QWidget):
             numeric_cols={5, 6, 7},
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _export_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "grand_livre.pdf", "PDF (*.pdf)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("grand_livre.pdf")
+    def _export_pdf(self, path, comp) -> None:
         cols, rows = self._flat_export_rows()
         str_rows = [
             [
@@ -293,7 +290,6 @@ class GrandLivreView(QWidget):
             numeric_cols={5, 6, 7},
             landscape=True,
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
 
 class BalanceView(QWidget):
@@ -354,10 +350,12 @@ class BalanceView(QWidget):
         self.theme = theme
         self.refresh_data()
 
+    def _clear_report(self):
+        self._last_data = {"rows": [], "totals": {}}
+        self.table.setRowCount(0)
+
+    @report_context
     def set_context(self, company_id: int, fiscal_year_id: int, lang: str) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.lang = lang
         self.retranslate()
         self.refresh_data()
 
@@ -393,6 +391,7 @@ class BalanceView(QWidget):
             tr("closing_credit", self.lang),
         ])
 
+    @report_refresh
     def refresh_data(self) -> None:
         if not self.company_id or not self.fiscal_year_id:
             return
@@ -446,11 +445,8 @@ class BalanceView(QWidget):
                 it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(tot_r, c, it)
 
-    def _export_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "balance_generale.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("balance_generale.xlsx")
+    def _export_excel(self, path, comp) -> None:
         cols = [
             tr("account_code", self.lang),
             tr("rubrique", self.lang),
@@ -494,13 +490,9 @@ class BalanceView(QWidget):
             numeric_cols={2, 3, 4, 5, 6, 7},
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
-    def _export_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "balance_generale.pdf", "PDF (*.pdf)")
-        if not path:
-            return
-        comp = self.db.get_company(self.company_id)
+    @export_file("balance_generale.pdf")
+    def _export_pdf(self, path, comp) -> None:
         cols = [
             tr("account_code", self.lang),
             tr("rubrique", self.lang),
@@ -545,4 +537,3 @@ class BalanceView(QWidget):
             numeric_cols={2, 3, 4, 5, 6, 7},
             landscape=True,
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from hashlib import sha256
 from math import gcd
 from pathlib import Path
@@ -12,9 +13,10 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from app.context import AccountingValidationError, ContextError
 from app.database import Database, prepare_entry_amounts
 from app.excel_rows import ExcelError, calendar_date, norm, read_rows, text
-from app.import_batches import Bindings, commit_batch, validate_batch
+from app.import_batches import Bindings, commit_batch, import_scope, validate_batch
 from app.money import ZERO, exact_calculation, parse_amount_cell
 
 
@@ -249,6 +251,10 @@ def parse_entries_excel(filepath: str | Path, default_journal: str = "OD", defau
     return _parse(filepath, _entries, default_journal, default_date)
 
 
+class _Confirmation:
+    """Lifetime key for the database's private copy of a pending preview."""
+
+
 @dataclass(frozen=True)
 class ImportPreview:
     mode: str
@@ -258,6 +264,9 @@ class ImportPreview:
     file_sha256: str
     rows: list[tuple[int, dict[str, Any]]]
     context: Bindings
+    default_journal: str
+    default_date: str
+    token: _Confirmation = field(default_factory=_Confirmation, compare=False, repr=False, init=False)
 
 
 def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_journal="OD",
@@ -265,11 +274,9 @@ def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_
     """Hash and parse a single snapshot. Bind mutable scope and resolved records for confirmation."""
     if db.conn.in_transaction:
         raise ExcelError("excel_pending")
+    _, year = import_scope(db, mode, company_id, fiscal_year_id)
     source = Path(filepath).read_bytes()
     if mode == "entries":
-        year = db.get_fiscal_year(fiscal_year_id)
-        if not year or year["company_id"] != company_id:
-            raise ExcelError("excel_scope")
         rows = _entries(source, default_journal, default_date or year["start_date"])
     else:
         rows = {"accounts": _accounts, "tiers": _tiers}[mode](source)
@@ -285,20 +292,27 @@ def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_
         context = validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows)
         if mode == "entries" and year != context.year:
             raise ExcelError("excel_changed")
-    return ImportPreview(mode, company_id, fiscal_year_id, status, digest, rows, context)
+    plan = ImportPreview(mode, company_id, fiscal_year_id, status, digest, rows, context,
+                         default_journal, default_date)
+    db._import_previews[plan.token] = deepcopy(plan)
+    return plan
 
 
 def import_excel(db, mode, company_id, filepath, fiscal_year_id=None, default_journal="OD",
                  default_date="", status="validated", *, confirmed=None, lang="en"):
     try:
         plan = preview_import(db, mode, company_id, filepath, fiscal_year_id, default_journal, default_date, status)
-        if confirmed is not None and confirmed != plan:
+        if confirmed is not None and (
+            confirmed != plan or db._import_previews.get(confirmed.token) != plan
+        ):
             raise ExcelError("excel_changed")
         commit_batch(db, plan)
         return len(plan.rows), []
     except ExcelError as exc:
         return 0, [exc.message(lang)]
-    except Exception as exc:
+    except ContextError:
+        return 0, [ExcelError("excel_scope").message(lang)]
+    except (OSError, AccountingValidationError) as exc:
         return 0, [ExcelError("excel_failed", str(exc)).message(lang)]
 
 

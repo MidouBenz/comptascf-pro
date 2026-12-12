@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.accounting_engine import AccountingEngine
+from app.context import ContextError, scoped_read, snapshot
 from app.database import Database
 from app.i18n import LANGUAGES, is_rtl, tr
 from app.ui.accounts_view import AccountsView
@@ -40,7 +41,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.db = db
         self.engine = AccountingEngine(db)
+        saved = (db.get_setting("active_company_id"), db.get_setting("active_fiscal_year_id"))
         self.company_id, self.fiscal_year_id = self.db.ensure_initial_data()
+        repaired = any(saved) and saved != (str(self.company_id), str(self.fiscal_year_id))
         self.lang = self.db.get_setting("language", "ar") or "ar"
         if self.lang not in LANGUAGES:
             self.lang = "ar"
@@ -62,7 +65,9 @@ class MainWindow(QMainWindow):
         self._apply_language(self.lang)
         self._apply_theme(self.theme)
         self._refresh_top_selectors()
-        self.navigate("dashboard")
+        self.navigate("dossiers" if repaired else "dashboard")
+        if repaired:
+            self.status_bar.showMessage(tr("err_context", self.lang))
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -320,6 +325,7 @@ class MainWindow(QMainWindow):
         if lang and lang != self.lang:
             self._apply_language(lang)
 
+    @scoped_read
     def _refresh_top_selectors(self) -> None:
         companies = self.db.get_companies()
         self.comp_combo.blockSignals(True)
@@ -327,8 +333,7 @@ class MainWindow(QMainWindow):
         for c in companies:
             self.comp_combo.addItem(f"{c['code']} — {c['name']}", c["id"])
         idx = self.comp_combo.findData(self.company_id)
-        if idx >= 0:
-            self.comp_combo.setCurrentIndex(idx)
+        self.comp_combo.setCurrentIndex(idx)
         self.comp_combo.blockSignals(False)
 
         fys = self.db.get_fiscal_years(self.company_id)
@@ -338,8 +343,7 @@ class MainWindow(QMainWindow):
             label = fy["year_label"] + (" 🔒" if fy["is_closed"] else "")
             self.fy_combo.addItem(label, fy["id"])
         f_idx = self.fy_combo.findData(self.fiscal_year_id)
-        if f_idx >= 0:
-            self.fy_combo.setCurrentIndex(f_idx)
+        self.fy_combo.setCurrentIndex(f_idx)
         self.fy_combo.blockSignals(False)
         self._update_status_bar()
 
@@ -347,8 +351,13 @@ class MainWindow(QMainWindow):
         cid = self.comp_combo.currentData()
         if not cid or cid == self.company_id:
             return
-        fys = self.db.get_fiscal_years(cid)
-        fy_id = fys[0]["id"] if fys else self.db.create_fiscal_year(cid, "2026", "2026-01-01", "2026-12-31")
+        try:
+            fys = self.db.get_fiscal_years(cid)
+        except ContextError:
+            self._refresh_top_selectors()
+            self.status_bar.showMessage(tr("err_context", self.lang))
+            return
+        fy_id = fys[0]["id"] if fys else 0
         self._on_context_changed(cid, fy_id)
 
     def _on_top_fy_changed(self) -> None:
@@ -357,25 +366,34 @@ class MainWindow(QMainWindow):
             self._on_context_changed(self.company_id, fy_id)
 
     def _on_context_changed(self, company_id: int, fiscal_year_id: int) -> None:
-        self.company_id = company_id
-        self.fiscal_year_id = fiscal_year_id
-        self.db.set_setting("active_company_id", str(company_id))
-        self.db.set_setting("active_fiscal_year_id", str(fiscal_year_id))
-        self._refresh_top_selectors()
-        self._propagate_context()
+        try:
+            self.db.save_selection(company_id, fiscal_year_id)
+        except ContextError:
+            self._refresh_top_selectors()
+            self.status_bar.showMessage(tr("err_context", self.lang))
+            return
+        self.company_id, self.fiscal_year_id = company_id, fiscal_year_id
+        with snapshot(self.db.conn):
+            self._refresh_top_selectors()
+            self._propagate_context()
+        if not fiscal_year_id:
+            self.navigate("dossiers")
 
     def _show_opening(self, year: int) -> None:
         if year != self.fiscal_year_id:
             return
-        entry = self.db.conn.execute(
-            "SELECT opening_id FROM fiscal_closings WHERE destination_id=?", (year,)
-        ).fetchone()
-        if entry and entry[0] is not None:
+        try:
+            entry = self.db.opening_entry_id(self.company_id, year)
+        except ContextError:
+            self.status_bar.showMessage(tr("err_context", self.lang))
+            return
+        if entry is not None:
             self.entries_view.filter_journal.setCurrentIndex(0)
             self.entries_view.filter_search.clear()
             self.navigate("entries")
-            self.entries_view._load_entry(entry[0])
+            self.entries_view._load_entry(entry)
 
+    @scoped_read
     def _propagate_context(self) -> None:
         unique_views = [
             self.dashboard_view,
@@ -395,7 +413,10 @@ class MainWindow(QMainWindow):
 
     def _update_status_bar(self) -> None:
         comp = self.db.get_company(self.company_id)
-        fy = self.db.get_fiscal_year(self.fiscal_year_id)
+        if not self.fiscal_year_id:
+            self.status_bar.showMessage(tr("no_year", self.lang))
+            return
+        fy = self.db.get_fiscal_year(self.fiscal_year_id, company_id=self.company_id)
         if comp and fy:
             st = tr("closed", self.lang) if fy["is_closed"] else tr("open", self.lang)
             self.status_bar.showMessage(
@@ -405,6 +426,9 @@ class MainWindow(QMainWindow):
             )
 
     def navigate(self, route: str) -> None:
+        if not self.fiscal_year_id and route not in ("dossiers", "accounts", "tiers", "journals", "audit", "backup"):
+            route = "dossiers"
+            self.status_bar.showMessage(tr("no_year", self.lang))
         self._current_route = route
         for r, btn in self._nav_buttons.items():
             btn.setProperty("active", "true" if r == route else "false")

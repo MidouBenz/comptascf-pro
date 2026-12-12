@@ -7,6 +7,7 @@ import pytest
 from openpyxl import load_workbook
 
 from app.accounting_engine import AccountingEngine
+from app.context import ContextError
 from app.database import AccountingValidationError, Database
 from app.i18n import fmt_amount, tr
 from app.money import ZERO
@@ -114,7 +115,8 @@ def test_signed_vat_reversals_stay_in_their_periods(books):
 
 def test_empty_missing_drafts_and_unrelated_books(books):
     db, engine, cid, fy = books
-    assert engine.get_g50_summary(-1, 1) == {"rows": [], "totals": {}}
+    with pytest.raises(ContextError, match="err_context"):
+        engine.get_g50_summary(-1, 1)
     empty = engine.get_g50_summary(fy)
     assert len(empty["rows"]) == 12
     assert all(value == ZERO for value in empty["totals"].values())
