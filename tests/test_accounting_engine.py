@@ -239,6 +239,15 @@ def test_excel_templates_and_importers(qapp, db_engine, tmp_path: Path):
     # 3. Entries template + import
     ent_tpl = generate_entries_template(tmp_path / "tpl_entries.xlsx")
     assert ent_tpl.exists()
+
+    # Preview all templates before the journal batch has been committed.
+    for mode in ("accounts", "tiers", "entries"):
+        dlg = ExcelImportDialog(db, cid, fy_id, mode=mode, lang="ar")
+        dlg.selected_path = str(acc_tpl if mode == "accounts" else (tiers_tpl if mode == "tiers" else ent_tpl))
+        dlg._reload_preview()
+        assert dlg.import_btn.isEnabled() is True
+        dlg.close()
+
     e_count, e_errs = import_entries_from_excel(db, cid, fy_id, ent_tpl)
     assert e_errs == []
     assert e_count == 1
@@ -256,11 +265,3 @@ def test_excel_templates_and_importers(qapp, db_engine, tmp_path: Path):
     bad_count, bad_errs = import_entries_from_excel(db, cid, fy_id, bad_xlsx, default_journal="AC")
     assert bad_count == 0
     assert len(bad_errs) == 1 and "unbalanced" in bad_errs[0].lower()
-
-    # 5. ExcelImportDialog smoke test
-    for mode in ("accounts", "tiers", "entries"):
-        dlg = ExcelImportDialog(db, cid, fy_id, mode=mode, lang="ar")
-        dlg.selected_path = str(acc_tpl if mode == "accounts" else (tiers_tpl if mode == "tiers" else ent_tpl))
-        dlg._reload_preview()
-        assert dlg.import_btn.isEnabled() is True
-        dlg.close()

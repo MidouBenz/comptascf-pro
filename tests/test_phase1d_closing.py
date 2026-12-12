@@ -404,7 +404,7 @@ def test_v4_backup_migration_and_reversal_preserved(legacy, tmp_path):
     retained = migrate.migrate(legacy)
     assert snapshot(retained) == before
     after = snapshot(legacy)
-    assert after[0] == 5 and {k: after[2][k] for k in before[2]} == before[2]
+    assert after[0] == 6 and {k: after[2][k] for k in before[2]} == before[2]
     assert migrate.migrate(legacy) is None and snapshot(legacy) == after
     with pytest.raises(SchemaError, match="Legacy v4"):
         service.restore_backup(saved, confirmed=True)
@@ -434,7 +434,7 @@ def test_v5_install_failure_rolls_back(legacy, source, monkeypatch):
 
     monkeypatch.setattr(migrate, "closing_statements", fail)
     with pytest.raises(migrate.MigrationError, match="v5 failure"):
-        migrate.migrate(legacy)
+        migrate.migrate(legacy, target_version=5)
     retained, = legacy.parent.glob("*.pre-v5-*.bak")
     assert snapshot(retained) == snapshot(legacy) == before
 

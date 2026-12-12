@@ -1,14 +1,15 @@
-"""Recognize the legacy, integer-centime, posting, audit, reversal and closing schemas."""
+"""Recognize the legacy, integer-centime, posting, audit, reversal, closing and import schemas."""
 
 from pathlib import Path
 
 from app.audit import audit_statements, install_audit
 from app.closing_guards import closing_statements
+from app.import_history import import_statements
 from app.integrity_guards import guard_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
 
-VERSION = 5
+VERSION = 6
 MONEY_FIELDS = {"entries": ("total_debit", "total_credit"), "entry_lines": ("debit", "credit")}
 # This file contains only table and index definitions. Execute each in the caller's transaction.
 DDL = {
@@ -33,7 +34,7 @@ def legacy_definition(table):
 
 def inspect_schema(conn, *, allow_missing_guards=False):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (0, 1, 2, 3, 4, VERSION):
+    if version not in (0, 1, 2, 3, 4, 5, VERSION):
         raise SchemaError(f"Unsupported database schema version {version}.")
     objects = dict(conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL"))
     if version == 0 and not objects:
@@ -67,6 +68,12 @@ def inspect_schema(conn, *, allow_missing_guards=False):
             expected[sql.split()[2]] = sql
     elif any(name.lower().startswith("phase1d_") or name.lower() == "fiscal_closings" for name in objects):
         raise SchemaError(f"Inconsistent schema version {version}: unexpected closing objects.")
+    if version >= 6:
+        for sql in import_statements():
+            expected[sql.split()[2]] = sql
+    elif any(name.lower().startswith(("phase1e1_", "idx_import_")) or
+             name.lower() in ("import_batches", "import_vouchers") for name in objects):
+        raise SchemaError(f"Inconsistent schema version {version}: unexpected import objects.")
     for name, definition in expected.items():
         # Compare the complete constraints, references and guard bodies with the approved DDL.
         if objects.get(name, "").split() != definition.split():
@@ -77,14 +84,14 @@ def inspect_schema(conn, *, allow_missing_guards=False):
         raise SchemaError("Missing or inconsistent audit metadata.")
     if missing_guard:
         return "missing_guards"
-    return {0: "legacy", 1: "v1", 2: "v2", 3: "v3", 4: "v4", VERSION: "current"}[version]
+    return {0: "legacy", 1: "v1", 2: "v2", 3: "v3", 4: "v4", 5: "v5", VERSION: "current"}[version]
 
 
 def _startup_schema(conn):
     kind = inspect_schema(conn, allow_missing_guards=True)
-    if kind in ("legacy", "v1", "v2", "v3", "v4"):
+    if kind in ("legacy", "v1", "v2", "v3", "v4", "v5"):
         raise SchemaError("Migration required. Close the application and run "
-                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1d/FISCAL_YEAR_CLOSING.md).')
+                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1e1/EXCEL_IMPORT.md).')
     return kind
 
 
@@ -105,6 +112,8 @@ def initialize(conn):
             for sql in reversal_statements():
                 conn.execute(sql)
             for sql in closing_statements():
+                conn.execute(sql)
+            for sql in import_statements():
                 conn.execute(sql)
             conn.execute(f"PRAGMA user_version = {VERSION}")
         for sql in guard_statements():

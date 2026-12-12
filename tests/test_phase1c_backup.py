@@ -125,13 +125,13 @@ def test_legacy_isolated_only(service, legacy, version, tmp_path):
     assert legacy.read_bytes() == before
 
 
-@pytest.mark.parametrize("version", [0, 4, 5, 6])
+@pytest.mark.parametrize("version", [0, 4, 5, 6, 7])
 def test_foreign_or_future_database(tmp_path, service, version):
     path = tmp_path / "foreign.db"
     with closing(sqlite3.connect(path)) as conn:
         conn.execute("CREATE TABLE data(value)")
         conn.execute(f"PRAGMA user_version={version}")
-    with pytest.raises(SchemaError, match="Unsupported" if version == 6 else "Inconsistent"):
+    with pytest.raises(SchemaError, match="Unsupported" if version == 7 else "Inconsistent"):
         service.verify_backup(path)
 
 
@@ -463,7 +463,7 @@ def test_desktop_restore_confirmation_and_cancel(books, service, selected, monke
     assert widget.busy and not widget.labels["restore"].isEnabled()
     wait()
     assert len(prompts) == 1 and widget.label("warning") in prompts[0]
-    assert selected.created in prompts[0] and selected.sha256 in prompts[0] and "v5" in prompts[0]
+    assert selected.created in prompts[0] and selected.sha256 in prompts[0] and "v6" in prompts[0]
     assert widget.isVisible() and len(db.get_entries(1)) == 2
     assert not (service.root / "pre-restore").exists()
     widget.labels["restore"].click()

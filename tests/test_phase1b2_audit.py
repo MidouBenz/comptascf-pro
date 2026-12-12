@@ -34,7 +34,7 @@ def test_fresh_and_reopened_schema(tmp_path):
     path = tmp_path / "fresh.db"
     with closing(Database(path)) as db:
         assert inspect_schema(db.conn) == "current"
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 6
         check_guards(db.conn)
         assert not db.conn.execute("PRAGMA foreign_key_list(audit_log)").fetchall()
         activated = db.conn.execute("SELECT activated_at FROM audit_meta").fetchone()[0]

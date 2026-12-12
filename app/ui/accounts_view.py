@@ -134,6 +134,7 @@ class AccountsView(QWidget):
         self.db = db
         self.lang = "ar"
         self.company_id = 0
+        self.fiscal_year_id = 0
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -236,6 +237,7 @@ class AccountsView(QWidget):
 
     def set_context(self, company_id: int, _fiscal_year_id: int, lang: str) -> None:
         self.company_id = company_id
+        self.fiscal_year_id = _fiscal_year_id
         self.lang = lang
         self.retranslate()
         self.refresh_accounts()
@@ -391,7 +393,7 @@ class AccountsView(QWidget):
             QMessageBox.warning(self, tr("error", self.lang), str(exc))
 
     def _import_tiers_excel(self) -> None:
-        dlg = ExcelImportDialog(self.db, self.company_id, 0, mode="tiers", lang=self.lang, parent=self)
+        dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="tiers", lang=self.lang, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_tiers()
 
@@ -430,7 +432,7 @@ class AccountsView(QWidget):
         QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
     def _import_accounts_excel(self) -> None:
-        dlg = ExcelImportDialog(self.db, self.company_id, 0, mode="accounts", lang=self.lang, parent=self)
+        dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="accounts", lang=self.lang, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_accounts()
 
@@ -516,6 +518,6 @@ class AccountsView(QWidget):
             QMessageBox.warning(self, tr("error", self.lang), str(exc))
 
     def _import_tiers_excel(self) -> None:
-        dlg = ExcelImportDialog(self.db, self.company_id, 0, mode="tiers", lang=self.lang, parent=self)
+        dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="tiers", lang=self.lang, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_tiers()

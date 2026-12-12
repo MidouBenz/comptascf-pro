@@ -195,7 +195,6 @@ def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
     assert jan["totals"]["ending_credit"] == pytest.approx(19000.0)
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-006: import_entries_from_excel commits valid vouchers before failing on later ones.")
 def test_iss006_excel_import_is_atomic(isolated_env, tmp_path: Path):
     db, _eng, cid, fy_id, _journals = isolated_env
     xlsx = tmp_path / "partial_fail.xlsx"
@@ -205,7 +204,7 @@ def test_iss006_excel_import_is_atomic(isolated_env, tmp_path: Path):
     # Voucher 1: Valid
     ws.append(["OD", "2026-02-01", "OK-1", "Valid voucher", "530", "Cash", 1000.0, 0.0])
     ws.append(["OD", "2026-02-01", "OK-1", "Valid voucher", "512", "Bank", 0.0, 1000.0])
-    # Voucher 2: Fails inside db.save_entry because account 99999 does not exist
+    # Voucher 2: Fails prevalidation because account 99999 does not exist
     ws.append(["OD", "2026-02-02", "BAD-2", "Invalid account", "99999", "Unknown", 500.0, 0.0])
     ws.append(["OD", "2026-02-02", "BAD-2", "Invalid account", "512", "Bank", 0.0, 500.0])
     wb.save(xlsx)
@@ -213,12 +212,11 @@ def test_iss006_excel_import_is_atomic(isolated_env, tmp_path: Path):
     before_count = len(db.get_entries(fy_id))
     count, errs = import_entries_from_excel(db, cid, fy_id, xlsx)
     after_count = len(db.get_entries(fy_id))
-    assert errs  # failed on Voucher 2
+    assert errs and "99999" in errs[0]  # failed on Voucher 2
     assert count == 0
     assert after_count == before_count  # Expected rollback: 0 committed
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-007: Re-importing the same Excel file creates duplicate entries.")
 def test_iss007_duplicate_excel_import_rejected(isolated_env, tmp_path: Path):
     db, _eng, cid, fy_id, _journals = isolated_env
     xlsx = tmp_path / "dup.xlsx"
@@ -233,6 +231,7 @@ def test_iss007_duplicate_excel_import_rejected(isolated_env, tmp_path: Path):
     assert c1 == 1 and e1 == []
     c2, e2 = import_entries_from_excel(db, cid, fy_id, xlsx)
     assert c2 == 0 and len(e2) > 0
+    assert len(db.get_entries(fy_id)) == 1
 
 
 def test_iss008_invalid_calendar_date_rejected(isolated_env):
