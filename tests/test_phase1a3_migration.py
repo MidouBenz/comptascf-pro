@@ -54,7 +54,7 @@ def test_migrate_preserves_every_record_and_dependency(legacy):
     before = snapshot(legacy)
     with closing(sqlite3.connect(legacy)) as conn:
         fks = {t: conn.execute(f"PRAGMA foreign_key_list({t})").fetchall() for t in before[2]}
-    backup = migration.migrate(legacy)
+    backup = migration.migrate(legacy, target_version=1)
     assert backup != legacy and snapshot(backup) == before
     version, schema, tables = snapshot(legacy)
     assert version == 1 and tables.keys() == before[2].keys()
@@ -75,8 +75,9 @@ def test_migrate_preserves_every_record_and_dependency(legacy):
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert conn.execute("SELECT typeof(total_debit_centimes),typeof(total_credit_centimes) FROM entries").fetchone() == ("integer", "integer")
         assert conn.execute("SELECT DISTINCT typeof(debit_centimes),typeof(credit_centimes) FROM entry_lines").fetchall() == [("integer", "integer")]
-    assert migration.migrate(legacy) is None
+    assert migration.migrate(legacy, target_version=1) is None
     assert list(legacy.parent.glob("*.bak")) == [backup]
+    migration.migrate(legacy)
     db = Database(legacy)
     try:
         entry = db.get_entry(31)
@@ -91,8 +92,9 @@ def test_migrate_preserves_every_record_and_dependency(legacy):
         db.close()
 
 
-def test_migrated_database_enforces_all_fifteen_guards(legacy):
-    migration.migrate(legacy)
+@pytest.mark.parametrize("target_version", [1, 2])
+def test_migrated_database_enforces_all_fifteen_guards(legacy, target_version):
+    migration.migrate(legacy, target_version=target_version)
     probes = {
         "company_delete": "DELETE FROM companies WHERE id=5",
         "year_delete": "DELETE FROM fiscal_years WHERE id=9",
@@ -104,8 +106,8 @@ def test_migrated_database_enforces_all_fifteen_guards(legacy):
         "year_owner": "UPDATE fiscal_years SET company_id=6 WHERE id=9",
         "entry_owner": "UPDATE entries SET fiscal_year_id=10 WHERE id=31",
         "entry_update": "UPDATE entries SET status='bad' WHERE id=31",
-        "entry_insert": """INSERT INTO entries(company_id,fiscal_year_id,journal_id,entry_number,entry_date)
-                           VALUES(5,9,8,'bad','2026-02-30')""",
+        "entry_insert": """INSERT INTO entries(company_id,fiscal_year_id,journal_id,entry_number,entry_date,status)
+                           VALUES(5,9,8,'bad','2026-02-30','draft')""",
         "line_insert": "INSERT INTO entry_lines(entry_id,line_no,account_code) VALUES(31,4,'missing')",
         "line_update": "UPDATE entry_lines SET account_code='missing' WHERE id=21",
         "year_insert": """INSERT INTO fiscal_years(company_id,year_label,start_date,end_date)
@@ -310,12 +312,14 @@ def test_fresh_storage_checks_limits_and_exact_large_aggregates(tmp_path):
             AccountingEngine(db).close_fiscal_year(cid, year)
         assert db.get_fiscal_year(year)["is_closed"] == 0
         assert len(db.get_fiscal_years(cid)) == 1
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        draft = db.save_entry(cid, year, journal, "2026-06-01", "", "", db.get_entry(eid)["lines"], status="draft")
         for table, fields in migration.MONEY_FIELDS.items():
+            key = "id" if table == "entries" else "entry_id"
             for field in fields:
                 for invalid in (-1, "abc", b"42", None, 0.5, "9223372036854775808"):
                     with pytest.raises(sqlite3.IntegrityError), db.conn:
-                        db.conn.execute(f"UPDATE {table} SET {field}_centimes=?", (invalid,))
+                        db.conn.execute(f"UPDATE {table} SET {field}_centimes=? WHERE {key}=?", (invalid, draft))
                 with pytest.raises(sqlite3.OperationalError, match="no such column"):
                     db.conn.execute(f"SELECT {field} FROM {table}")
     finally:

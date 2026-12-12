@@ -35,7 +35,6 @@ def isolated_env(tmp_path: Path):
     db.close()
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-001: Validated entries can currently be modified and deleted.")
 def test_iss001_validated_entry_immutable(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     eid = db.save_entry(

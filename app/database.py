@@ -86,6 +86,7 @@ class Database:
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON;")
+        self.conn.execute("PRAGMA recursive_triggers = ON")
         try:
             initialize(self.conn)
         except BaseException:
@@ -513,6 +514,35 @@ class Database:
                 max_seq = max(max_seq, int(tail))
         return f"{prefix}{max_seq + 1:04d}"
 
+    def _entry_context(
+        self, company_id: int, fiscal_year_id: int, journal_id: int, entry_date: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        _valid_date(entry_date)
+        fy = self.get_fiscal_year(fiscal_year_id)
+        if not fy or fy["company_id"] != company_id:
+            raise AccountingValidationError("Invalid fiscal year.")
+        if fy["is_closed"]:
+            raise AccountingValidationError("err_closed_year")
+        if not (fy["start_date"] <= entry_date <= fy["end_date"]):
+            raise AccountingValidationError("err_date_range")
+
+        journal = self.get_journal(journal_id)
+        if not journal or journal["company_id"] != company_id:
+            raise AccountingValidationError("Invalid journal.")
+        return fy, journal
+
+    def _check_line_owners(self, company_id: int, lines: list[dict[str, Any]]) -> None:
+        accounts = {a["code"] for a in self.get_accounts(company_id, only_detail=True)}
+        for line in lines:
+            code = line["account_code"]
+            if code not in accounts:
+                raise AccountingValidationError(f"err_account_invalid:{code}")
+            tiers_id = line.get("tiers_id")
+            if tiers_id is not None and not self.conn.execute(
+                "SELECT 1 FROM tiers WHERE id=? AND company_id=?", (tiers_id, company_id)
+            ).fetchone():
+                raise AccountingValidationError("err_invalid_posting")
+
     @_atomic_write
     def save_entry(
         self,
@@ -526,41 +556,18 @@ class Database:
         status: str = "validated",
         entry_id: int | None = None,
     ) -> int:
-        _valid_date(entry_date)
         if status not in ("draft", "validated"):
             raise AccountingValidationError("Invalid entry status.")
-        fy = self.get_fiscal_year(fiscal_year_id)
-        if not fy or fy["company_id"] != company_id:
-            raise AccountingValidationError("Invalid fiscal year.")
-        if fy["is_closed"]:
-            raise AccountingValidationError("err_closed_year")
-        if not (fy["start_date"] <= entry_date <= fy["end_date"]):
-            raise AccountingValidationError("err_date_range")
-
-        journal = self.get_journal(journal_id)
-        if not journal or journal["company_id"] != company_id:
-            raise AccountingValidationError("Invalid journal.")
-
+        fy, journal = self._entry_context(company_id, fiscal_year_id, journal_id, entry_date)
         clean_lines, stored_total = prepare_entry_amounts(lines)
-        valid_accounts = {
-            a["code"]: a
-            for a in self.get_accounts(company_id, only_detail=True)
-        }
         for number, line in enumerate(clean_lines, start=1):
-            code = str(line.get("account_code", "")).strip()
-            if code not in valid_accounts:
-                raise AccountingValidationError(f"err_account_invalid:{code}")
-            tiers_id = line.get("tiers_id") or None
-            if tiers_id is not None and not self.conn.execute(
-                "SELECT 1 FROM tiers WHERE id=? AND company_id=?", (tiers_id, company_id)
-            ).fetchone():
-                raise AccountingValidationError("Invalid third party for company.")
             line.update(
                 line_no=number,
-                account_code=code,
-                tiers_id=tiers_id,
+                account_code=str(line.get("account_code", "")).strip(),
+                tiers_id=line.get("tiers_id") or None,
                 label=str(line.get("label") or description or "").strip(),
             )
+        self._check_line_owners(company_id, clean_lines)
 
         if entry_id is None:
             entry_number = self._next_entry_number(fiscal_year_id, journal["code"], fy["year_label"])
@@ -579,7 +586,7 @@ class Database:
                     entry_date,
                     reference.strip(),
                     description.strip(),
-                    status,
+                    "draft",
                     stored_total,
                     stored_total,
                 ),
@@ -589,6 +596,8 @@ class Database:
             existing = self.get_entry(entry_id)
             if not existing:
                 raise AccountingValidationError("Entry not found.")
+            if existing["status"] == "validated":
+                raise AccountingValidationError("err_validated_readonly")
             if existing["company_id"] != company_id or existing["fiscal_year_id"] != fiscal_year_id:
                 raise AccountingValidationError("Entry belongs to another company or fiscal year.")
             self.conn.execute(
@@ -603,7 +612,7 @@ class Database:
                     entry_date,
                     reference.strip(),
                     description.strip(),
-                    status,
+                    "draft",
                     stored_total,
                     stored_total,
                     entry_id,
@@ -627,6 +636,8 @@ class Database:
                     ln["credit_centimes"],
                 ),
             )
+        if status == "validated":
+            self._post_draft(entry_id)
         return entry_id
 
     def get_entries(
@@ -703,24 +714,33 @@ class Database:
 
     @_atomic_write
     def validate_entry(self, entry_id: int) -> None:
+        self._post_draft(entry_id)
+
+    def _post_draft(self, entry_id: int) -> None:
         entry = self.get_entry(entry_id)
         if not entry:
             raise AccountingValidationError("Entry not found.")
-        fy = self.get_fiscal_year(entry["fiscal_year_id"])
-        if fy and fy["is_closed"]:
-            raise AccountingValidationError("err_closed_year")
-        # Existing drafts may have been written by an older application.
-        _, total = prepare_entry_amounts(entry["lines"])
+        if entry["status"] == "validated":
+            raise AccountingValidationError("err_validated_readonly")
+        self._entry_context(entry["company_id"], entry["fiscal_year_id"], entry["journal_id"], entry["entry_date"])
+        self._check_line_owners(entry["company_id"], entry["lines"])
+        prepared, total = prepare_entry_amounts(entry["lines"])
+        if len(prepared) != len(entry["lines"]):
+            raise AccountingValidationError("err_invalid_posting")
         if to_centimes(entry["total_debit"]) != total or to_centimes(entry["total_credit"]) != total:
             raise AccountingValidationError("Stored entry totals disagree with its lines.")
-        self.conn.execute("UPDATE entries SET status = 'validated' WHERE id = ?", (entry_id,))
+        cursor = self.conn.execute("UPDATE entries SET status='validated' WHERE id=? AND status='draft'", (entry_id,))
+        if cursor.rowcount != 1:
+            raise AccountingValidationError("err_invalid_posting")
 
+    @_atomic_write
     def delete_entry(self, entry_id: int) -> None:
         entry = self.get_entry(entry_id)
         if not entry:
             return
+        if entry["status"] == "validated":
+            raise AccountingValidationError("err_validated_readonly")
         fy = self.get_fiscal_year(entry["fiscal_year_id"])
         if fy and fy["is_closed"]:
             raise AccountingValidationError("err_closed_year")
         self.conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
-        self.conn.commit()

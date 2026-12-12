@@ -207,6 +207,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "fr": "L'écriture doit contenir au moins deux lignes non nulles.",
         "en": "Entry must contain at least two non-zero lines.",
     },
+    "err_validated_readonly": {
+        "ar": "القيد المعتمد للقراءة فقط. لا يمكن تعديله أو حذفه.",
+        "fr": "Écriture validée en lecture seule. Modification et suppression impossibles.",
+        "en": "Validated entries are read-only. You cannot edit or delete them.",
+    },
+    "err_invalid_posting": {
+        "ar": "تعذّر اعتماد القيد. راجع الحسابات والمتعاملين ومبالغ السطور والمجاميع.",
+        "fr": "Validation impossible. Vérifiez les comptes, les tiers, les montants et les totaux.",
+        "en": "Cannot validate this entry. Check the accounts, third parties, amounts and totals.",
+    },
     "err_closed_year": {
         "ar": "السنة المالية مغلقة ولا يمكن التعديل عليها.",
         "fr": "Cet exercice est clôturé et ne peut pas être modifié.",
