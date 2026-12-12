@@ -12,6 +12,20 @@ No phase transition is authorized. See 02 for printed source keys, 10 for owners
 |2G · equity and notes (G16–17)|Complete decisions and cross-references started in 2B. Capture commitments from inception.|N−2 through N roll-forward, retained result bridge, reconciled schedules and signed narratives with materiality decisions.|
 |2H · independent validation (G22 and all open gaps)|Repeat legal currency check begun before 2B, assess computerized books, operator controls and complete statement set.|Qualified Algerian review of current texts, legal form, scope, evidence retention and issue workflow. Linux and Windows acceptance on isolated data, audit continuity, backup/recovery and compatibility. Document residual limitations and release decision.|
 
+### Decree 09-110 dependencies within the proposed sequence
+
+[13](13_COMPUTERIZED_ACCOUNTING_COMPLIANCE.md) sets the acceptance criteria. G22 retains its original 2H independent review. The new register rows specify **first work**, including design and evidence requests. They do not imply that every output can be accepted in 2B. No work in that phase has begun.
+
+|When, subject to separate authorization|Dependency and decision|Evidence to proceed|
+|---|---|---|
+|Before 2B design approval · G39, G40, G43|Define entity, upstream interfaces, software inventory and operator custody. Establish publisher responsibility and current-law questions including art 25.|Owner and Algerian reviewer record verified requirements, outstanding interpretations and affected decisions. Prepare the undertaking checklist only.|
+|2B first · G27, G28, G29|Establish principals, workstation identity, function grants, storage controls and the operation journal before adding write paths. A null-only actor constraint affects persistence and existing compatibility tests.|Approve schema and migration proposal separately. Require preserved unknown historical values, protected event linkage and rollback evidence on isolated copies.|
+|2B before any conversion · G36–38, G41–42, G44|Specify archive format and cutoff, protected source comparison, automatic full and partial recovery, defaults, release verification and update journal. Resolve continuity across restore before relying on event IDs.|Demonstrate writer exclusion, copy comparison, safe upgrade and recovery with both histories, approved retention and readable earlier versions.|
+|2B accounting controls · G30–33, G43|Combine G01, G04–05 and G13 with period state, chronological sequencing, supporting document identifiers, AN contribution links and independent reconciliations. Use that perimeter for monthly production.|Exercise open and frozen periods and the p5 art 12 checks in 13. Trace source to journal to ledger and back. Keep close and opening atomic.|
+|2B output design · G34–35|Set edition IDs, evidence snapshots, status, pagination and portable entry fields before report layouts. Include export and reissue events.|Rebuild a voucher independently. Repeat issue after a master change and compare retained evidence.|
+|2C–2G · G31, G34–35, G39, G43|Tie AN detail to corrected Bilan in 2C, income and tax evidence in 2D, comparative reissue and all export formats in 2E, cash flow, equity and note links in 2F–G.|Each released function has matching documentation and a reproducible source-to-output example.|
+|2H · G22, G40 and all residual items|Repeat the current-law search, independent control tests and operator recovery exercise. Review actual release against both publisher commitments.|Record unresolved items explicitly. Require evidence of conformity before any undertaking, operator receipt and authorized technical-document request drill.|
+
 ### Decisions that require explicit review
 
 1. **Accountant and owner.** Validate the reporting perimeter, applicable current instruments and issue deadlines (02). Approve premium/valuation history, the 109 sign and 502 exception, group exclusions and permissible use of available codes (A29,39–40,45–46,60).

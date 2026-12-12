@@ -1,6 +1,6 @@
 # 12 · Validation and traceability
 
-12 December 2026 · MidouBenz/comptascf-pro · branch phase2a-scf-compliance-audit. Remote main and phase1-complete resolved to `7dbcad9625a79f0766909c2d32ed3e24b440b758`. The local starting branch was older. The audit branch was created directly at the fetched tag. Only the twelve files in docs/phase2a are in scope.
+12 December 2026 · MidouBenz/comptascf-pro · branch phase2a-scf-compliance-audit. Remote main and phase1-complete resolved to `7dbcad9625a79f0766909c2d32ed3e24b440b758`. The local starting branch was older. The audit branch was created directly at the fetched tag. The original review covered twelve files in docs/phase2a. The supplement below adds 13 and updates 01, 02, 10, 11 and this report.
 
 ## Unmodified Linux baseline
 
@@ -56,4 +56,50 @@ Additional sensitivity check used an isolated engine instance supplying one sign
 
 ### Documentation checks
 
-Read back CSVs and JSON, checked seed fields against source, hierarchy, references to the proposed nomenclature in the cited PDF pages, unique IDs and formula dependencies. The mapping contains 42 Bilan, 30 TCR and seven control records. The 35 Bilan leaves occur once across the two grand totals. All 18 TCR leaves contribute once with the expected sign to X. Conditional routes require resolution by sign, term or eligibility. 581 is deliberately a transfer control, not a statement leaf. The gap register has 26 distinct IDs. No legal currency assurance, signed accountant review or Windows rerun is implied.
+Read back CSVs and JSON, checked seed fields against source, hierarchy, references to the proposed nomenclature in the cited PDF pages, unique IDs and formula dependencies. The mapping contains 42 Bilan, 30 TCR and seven control records. The 35 Bilan leaves occur once across the two grand totals. All 18 TCR leaves contribute once with the expected sign to X. Conditional routes require resolution by sign, term or eligibility. 581 is deliberately a transfer control, not a statement leaf. The initial gap register had 26 distinct IDs. No legal currency assurance, signed accountant review or Windows rerun is implied.
+
+## Targeted supplement · Executive Decree 09-110
+
+Reviewed Draft PR #11 at `fc65cd91c3a24983a4e9ff230cb8697014fdee7d`. Its production tree matches phase1-complete. Checked the supplied F2009021.pdf digest against 02 and read both columns on printed pages 4–6, including continuations of arts 8, 19 and 24. [13](13_COMPUTERIZED_ACCOUNTING_COMPLIANCE.md) covers arts 1–26. The legal currency limitations in 02 remain open.
+
+**Repeat verification on Linux.** The two commands above exited 0. Pytest returned 434 passed, 1 strict XFAIL (ISS-011) in 46.34 s, no XPASS, skips or unexpected failures. Compilation passed. Windows was not rerun. No application, schema, test or seed edits and no live database access. The following observations use disposable SQLite files and synthetic data. No migration of an installation or formal compliance certification was attempted.
+
+### Reproducing the operation sample
+
+Use an explicit fresh temporary path for Database and the same path for BackupService, with offscreen Qt. Read PRAGMA user_version (7), count triggers (109), inspect PRAGMA table_info(audit_log) and collect event_type, actor_id, operation_id, occurred_at and source ordered by event_id after each action. Count increments separately from BackupService.history(). Use calendar 2026 and DZD. All three vouchers use journal OD and the same buyer for 411.
+
+|Action in order|New audit_log rows|Other observations|
+|---|---:|---|
+|Create Synthetic, seed accounts and journals, create year and buyer P01|164|154 accounts, 7 journals and 3 other records, 5 distinct operation IDs|
+|Save F1, 15 February, draft D411 C700 100|3|Header and two lines, OD-2026-0001|
+|AccountingEngine.closing_preflight|0|Rejected one remaining draft|
+|Database.validate_entry F1|1|entry.validated|
+|Direct validated F2, 16 January, D411 C700 40|4|OD-2026-0002 despite earlier date|
+|Direct validated PAY, 20 February, D512 C411 60|4|OD-2026-0003|
+|Attempt delete_entry F1|0|err_validated_readonly|
+|set_setting language to fr, audit.history, get_entry, get_trial_balance, get_bilan and get_grand_livre|0|No read or parameter event|
+|Issue register XLSX, register PDF and general ledger XLSX in English|0|All three files produced|
+|generate_accounts_template and preview_import|0|No preview event|
+|import_excel with confirmed preview|3|Three account.created events, one operation ID|
+|Read fresh daily default, configure enabled with keep 7, manual backup and verify_backup|0|Initially disabled. Manual and verify JSON actions outside audit_log|
+|AccountingEngine.close_fiscal_year|7|One year creation, one entry creation, three lines, validation and year close under one ID. Separate pre-closing JSON action|
+
+Aggregate with the following query on the disposable sample only.
+
+```sql
+SELECT count(*), count(actor_id), count(DISTINCT operation_id),
+       count(occurred_at), count(DISTINCT source)
+FROM audit_log
+```
+
+Result **186, 0, 11, 186, 1**. The only source was sqlite. No workstation column. The sampled pre-closing JSON contained time, action, source, destination, status, created, kind, size, sha256 and schema. The opening selected by fiscal_closings.opening_id contained 411 buyer D80, 512 D60 and 120 C140. Three movements contributed to a single customer balance, with no item allocation in that line.
+
+For exports, use JournalsEntryView._export_register_excel and _export_register_pdf and GrandLivreView._export_excel. Substitute only the save dialog path and success notification. Inspect the workbook via openpyxl and the PDF via pdftotext -layout. The register workbook includes title, entity, entry number, date, journal, reference, description, debit, credit and entry status. It lacks line details. The PDF includes a printed 1 and omits entry status. Neither identifies issue date or provisional/final edition. The ledger workbook contains account codes, dates, journal, entry number, memo, debit, credit and running balance, without reference or party fields.
+
+### Separate period and reissue sample
+
+Repeat setup through draft F1 on a different temporary database. Database.set_fiscal_year_closed(year, True) succeeded with the draft present, is_closed = 1 and zero fiscal_closings rows. Passing False succeeded. The two events were fiscal_year.closed and fiscal_year.reopened. This direct API was not found in the normal UI close path. Validate F1 and close via AccountingEngine.close_fiscal_year. The same attempt to reopen now failed with err_closed_year. Export the source-year register, call Database.update_company to change Synthetic to Renamed and issue it again. The heading changed to Renamed with the same voucher values. G30 and G34 distinguish flag changes, formal close and reproducible editions. This sample is excluded from the 186 rows above.
+
+### Scope checks
+
+The six targeted paths are 01, 02, 10, 11, 12 and 13. Verified the original register prefix byte for byte, the 44 unique IDs G01–G44, 11 CSV fields per record and the article/page sequence in 13. Checked document tables, relative links and the path list against the reviewed commit and Phase 1 tag. The new items comprise 2 critical, 15 high and 1 medium. All original findings are preserved. Proposed acceptance cases in 13 are future checks unless specifically reported here or identified as existing test evidence.

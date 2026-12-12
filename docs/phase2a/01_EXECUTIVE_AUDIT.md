@@ -4,13 +4,23 @@
 
 ### What changes the decision
 
-[10](10_PRIORITIZED_GAP_REGISTER.csv) rates potential financial and control impact on supported inputs, independent of occurrence in any real dossier. **Four critical, fifteen high, six medium, one low.** The test evidence in [12](12_VALIDATION_REPORT.md) uses synthetic data exclusively.
+[10](10_PRIORITIZED_GAP_REGISTER.csv) rates potential financial and control impact on supported inputs, independent of occurrence in any real dossier. **44 findings and review items — six critical, thirty high, seven medium, one low.** G01–G26 retain their original four critical, fifteen high, six medium and one low ratings. The test evidence in [12](12_VALIDATION_REPORT.md) uses synthetic data exclusively.
 
 * **G01** A mismatched company and fiscal year can return another company's ledger, trial balance and KPI values via direct report calls. Startup normalizes saved selections. No ordinary UI route to a mismatch was established. This is a read boundary problem, distinct from posting guards.
 * **G02** A nonzero 181 disappears. So can 103, 293 and several impairments. Two missing sides may leave a green equality badge. Account 18 must clear at close (A49 §18). The strict XFAIL captures the symptom, but forcing a permanent liability would conceal it.
 * **G06** A concession posted D221 C229 100 disappears into a zero tangible asset balance instead of showing an asset and obligation. Bank impairment 591 is presented as treasury debt (A28–29,51 §22,62 §59).
 * **G08** Unrelated 411 balances of +100 and −80 show only +20. With no offset rights, customer overpayments need separate presentation and year-end transfer (L4 art 15, A21 §220-5, A56 §41). Equivalent supplier losses occur despite correct party capture and rollover.
 * High risks also include unsupported journal evidence, inactive accounts disappearing from the trial balance, manual AN affecting income, prior profit displayed as current, 13 treated as equity, missing maturity tests, omitted ordinary and extraordinary rows, no comparatives and three absent statement components. See [04](04_BALANCE_SHEET_AUDIT.md), [05](05_INCOME_STATEMENT_AUDIT.md) and [06](06_OTHER_FINANCIAL_STATEMENTS.md). None requires weakening immutability.
+
+### Computerized accounting decision
+
+[13](13_COMPUTERIZED_ACCOUNTING_COMPLIANCE.md) extends the review at `fc65cd9` to **all 26 articles** of Decree 09-110 as printed in JO 21, pp 4–6. G27–G44 add two critical, fifteen high and one medium item. Some require evidence from the entity or publisher. The figures measure review priority, not a count of proven statutory violations. G22 remains the original umbrella review.
+
+* **G27–G29** (p5 arts 17–18). The executable lacks user authentication and function grants. All 186 sampled accounting events had a timestamp and none identified the author. The schema requires a null actor and has no workstation field. Report reads, exports and preferences produced no accounting events. Backup metadata sits in separate files.
+* **G30–G35** (p4 arts 5–6, p5 arts 10–16, p6 art 24). Preserve validated-entry locks. Add period evidence and reminder, traceable opening detail, cross-book checks, monthly centralized journals, identifiable editions and independent voucher-level restitution.
+* **G36–G44** (pp4–5 arts 7–9, pp5–6 arts 19–25). Separate immutable archive from backup. Verify recovery across database replacement, scheduled partial copies, exclusive capture, release reliability, settings and two-way supporting evidence. Obtain operator and publisher records and verify current fiscal procedures.
+
+The [roadmap](11_PHASE2_IMPLEMENTATION_ROADMAP.md) places identity, history, accounting boundaries and recovery design before further write paths. No release assurance or publisher undertaking is justified by this audit. Keep the PR in draft for independent review.
 
 ### Chart reconciliation
 
