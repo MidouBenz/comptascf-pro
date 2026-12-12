@@ -1,4 +1,4 @@
-"""Standalone v4–v7 snapshot pairs. No initialization or migration on verification."""
+"""Standalone v4–v7 and quarantined candidate snapshot pairs. No initialization or migration on verification."""
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -21,7 +21,7 @@ from app.integrity_guards import guard_statements
 from app.party_guards import party_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
-from app.schema import VERSION, SchemaError, inspect_schema
+from app.schema import CANDIDATE, VERSION, SchemaError, inspect_schema
 
 
 def utc():
@@ -105,12 +105,13 @@ def standalone(path):
 
 
 def check_connection(conn):
-    conn.execute("BEGIN")
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
     kind = inspect_schema(conn)
     if kind == "empty":
         raise SchemaError("Empty database.")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if kind not in ("v4", "v5", "v6", "current"):
+    if kind not in ("v4", "v5", "v6", "current", "candidate_pending", "candidate_sealed"):
         raise SchemaError(f"Legacy v{version}. Run python -m app.migrate on an isolated copy, "
                           "then create a new v7 backup. See docs/phase1c/BACKUP_RESTORE.md.")
     # Custom trigger bodies could run on the first write after reopening.
@@ -118,6 +119,9 @@ def check_connection(conn):
                   *reversal_statements(), *(closing_statements() if version >= 5 else ()),
                   *(import_statements() if version >= 6 else ()),
                   *(party_statements() if version >= 7 else ()))
+    if version == CANDIDATE:
+        from app.candidate_schema import statements as candidate_statements
+        statements += tuple(candidate_statements())
     expected = {sql.strip() for sql in statements if sql.strip().startswith("CREATE TRIGGER")}
     actual = {row[0] for row in conn.execute("SELECT sql FROM sqlite_schema WHERE type='trigger'")}
     if actual != expected:
@@ -211,6 +215,14 @@ def create_snapshot(source, directory, kind):
         with closing(_connect(source, "ro", 2)) as reader, closing(_connect(part, "rw")) as dest:
             reader.execute("BEGIN")
             reader.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+            version = reader.execute("PRAGMA user_version").fetchone()[0]
+            if version == CANDIDATE:
+                from app.candidate_schema import BOOKS, TABLES, digest_rows
+                if kind != "manual":
+                    raise SchemaError("Only isolated manual candidate backups are supported.")
+                check_connection(reader)
+                tables = (*BOOKS, "sqlite_sequence", *TABLES)
+                source_digest = digest_rows(reader, tables)
             started = time.monotonic()
 
             def progress(status, remaining, total):
@@ -219,7 +231,12 @@ def create_snapshot(source, directory, kind):
 
             reader.backup(dest, pages=256, progress=progress, sleep=0.05)
             dest.execute("PRAGMA journal_mode=DELETE")
-        version = inspect_file(part)
+        if inspect_file(part) != version:
+            raise SchemaError("Snapshot version differs from its source.")
+        if version == CANDIDATE:
+            with closing(_connect(part, "ro")) as copy:
+                if digest_rows(copy, tables) != source_digest:
+                    raise SchemaError("Candidate snapshot contents differ from source.")
         with part.open("r+b") as stream:
             os.fsync(stream.fileno())
         result = Snapshot(target, utc(), kind, part.stat().st_size, checksum(part), version)

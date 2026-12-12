@@ -220,6 +220,50 @@ def _install_v4(conn):
         conn.execute(sql)
 
 
+def _upgrade(conn, source, target_version, indexes):
+    """Run the existing conversion steps within a reserved writer."""
+    if source == 0:
+        _rebuild(conn, indexes)
+        conn.execute("PRAGMA user_version=1")
+        inspect_schema(conn)
+        _check_database(conn)
+        _reconcile(conn, legacy=False)
+    if source < 2 <= target_version:
+        for sql in posting_statements():
+            conn.execute(sql)
+        conn.execute("PRAGMA user_version=2")
+        inspect_schema(conn)
+        _check_database(conn)
+    if source < 3 <= target_version:
+        install_audit(conn)
+        conn.execute("PRAGMA user_version=3")
+        inspect_schema(conn)
+        _check_database(conn)
+    if source < 4 <= target_version:
+        _install_v4(conn)
+        conn.execute("PRAGMA user_version=4")
+        inspect_schema(conn)
+        _check_database(conn)
+    if source < 5 <= target_version:
+        for sql in closing_statements():
+            conn.execute(sql)
+        conn.execute("PRAGMA user_version=5")
+        inspect_schema(conn)
+        _check_database(conn)
+    if source < 6 <= target_version:
+        for sql in import_statements():
+            conn.execute(sql)
+        conn.execute("PRAGMA user_version=6")
+        inspect_schema(conn)
+        _check_database(conn)
+    if source < 7 <= target_version:
+        for sql in party_statements():
+            conn.execute(sql)
+        conn.execute("PRAGMA user_version=7")
+        inspect_schema(conn)
+        _check_database(conn)
+
+
 def migrate(database, *, timeout=5, target_version=VERSION):
     """Migrate an existing isolated copy. Return its backup path, or None if current."""
     if target_version not in (1, 2, 3, 4, 5, 6, VERSION):
@@ -240,46 +284,7 @@ def migrate(database, *, timeout=5, target_version=VERSION):
             _preflight(conn, legacy=(source == 0))
             indexes = _indexes_and_dependencies(conn) if source == 0 else []
             backup = _backup(path, kind, target_version)
-            if source == 0:
-                _rebuild(conn, indexes)
-                conn.execute("PRAGMA user_version=1")
-                inspect_schema(conn)
-                _check_database(conn)
-                _reconcile(conn, legacy=False)
-            if source < 2 <= target_version:
-                for sql in posting_statements():
-                    conn.execute(sql)
-                conn.execute("PRAGMA user_version=2")
-                inspect_schema(conn)
-                _check_database(conn)
-            if source < 3 <= target_version:
-                install_audit(conn)
-                conn.execute("PRAGMA user_version=3")
-                inspect_schema(conn)
-                _check_database(conn)
-            if source < 4 <= target_version:
-                _install_v4(conn)
-                conn.execute("PRAGMA user_version=4")
-                inspect_schema(conn)
-                _check_database(conn)
-            if source < 5 <= target_version:
-                for sql in closing_statements():
-                    conn.execute(sql)
-                conn.execute("PRAGMA user_version=5")
-                inspect_schema(conn)
-                _check_database(conn)
-            if source < 6 <= target_version:
-                for sql in import_statements():
-                    conn.execute(sql)
-                conn.execute("PRAGMA user_version=6")
-                inspect_schema(conn)
-                _check_database(conn)
-            if source < 7 <= target_version:
-                for sql in party_statements():
-                    conn.execute(sql)
-                conn.execute("PRAGMA user_version=7")
-                inspect_schema(conn)
-                _check_database(conn)
+            _upgrade(conn, source, target_version, indexes)
         return backup
     except (sqlite3.Error, OSError, SchemaError, MigrationError) as exc:
         detail = f" Verified backup: {backup}." if backup else ""

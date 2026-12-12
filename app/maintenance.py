@@ -67,12 +67,21 @@ def check_startup(root):
         f"before clearing {marker}. See docs/phase1c/BACKUP_RESTORE.md.")
 
 
+CANDIDATE_HOLD = "candidate-v8.json"
+
+
+def reject_candidate(root):
+    if os.path.lexists(root / CANDIDATE_HOLD):
+        raise MaintenanceError("Schema v8 development hold. Accounting and replacement are blocked.")
+
+
 @contextmanager
 def database_session(path):
     path = Path(path).resolve()
     root = control_dir(path)
     with lock(root / "users.lock", shared=True):
         check_startup(root)
+        reject_candidate(root)
         if path.exists():
             regular(path)
         yield
