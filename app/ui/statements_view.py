@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from decimal import Decimal
 
 from PySide6.QtCore import Qt
@@ -408,6 +409,20 @@ class TcrView(QWidget):
 class G50View(QWidget):
     """Algerian G50 Monthly Tax & VAT Declaration Summary."""
 
+    _columns = (
+        ("period", "g50_month"),
+        ("tva_collected", "g50_tva_collected"),
+        ("tva_ded_immo", "g50_tva_ded_immo"),
+        ("tva_ded_goods", "g50_tva_ded_goods"),
+        ("tva_precompte_in", "g50_tva_precompte"),
+        ("tva_net_payable", "g50_tva_net"),
+        ("tva_credit_out", "g50_tva_credit_out"),
+        ("irg_salaires", "g50_irg_salaires"),
+        ("ibs", "g50_ibs"),
+        ("other_taxes", "g50_tap_other"),
+        ("total_due", "g50_total_due"),
+    )
+
     def __init__(self, db: Database, engine: AccountingEngine) -> None:
         super().__init__()
         self.db = db
@@ -416,7 +431,9 @@ class G50View(QWidget):
         self.theme = "light"
         self.company_id = 0
         self.fiscal_year_id = 0
-        self._last_g50: dict = {}
+        self._fy = None
+        self._report_rows = []
+        self._subtitle = ""
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -445,10 +462,13 @@ class G50View(QWidget):
         hdr.addWidget(self.xls_btn)
         root.addLayout(hdr)
 
-        self.table = QTableWidget(0, 10)
+        self.xls_btn.setEnabled(False)
+        self.pdf_btn.setEnabled(False)
+        self.table = QTableWidget(0, len(self._columns))
+        self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         root.addWidget(self.table, 1)
 
     def set_theme(self, theme: str) -> None:
@@ -459,6 +479,8 @@ class G50View(QWidget):
         self.company_id = company_id
         self.fiscal_year_id = fiscal_year_id
         self.lang = lang
+        fy = self.db.get_fiscal_year(fiscal_year_id)
+        self._fy = fy if fy and fy["company_id"] == company_id else None
         self.retranslate()
         self.refresh_data()
 
@@ -468,8 +490,11 @@ class G50View(QWidget):
         self.month_combo.blockSignals(True)
         self.month_combo.clear()
         self.month_combo.addItem(tr("full_year", self.lang), None)
-        for m in range(1, 13):
-            self.month_combo.addItem(f"{tr('g50_month', self.lang)} {m:02d}", m)
+        periods = self.engine.g50_periods(self._fy) if self._fy else []
+        counts = Counter(p.month for p in periods)
+        for period in periods:
+            if counts[period.month] == 1:
+                self.month_combo.addItem(period.isoformat()[:7], period.month)
         if cur_m is not None:
             idx = self.month_combo.findData(cur_m)
             if idx >= 0:
@@ -482,138 +507,90 @@ class G50View(QWidget):
         self.xls_btn.setText(tr("export_excel", self.lang))
         self.xls_btn.setIcon(svg_icon("excel", "#059669", 15))
 
-        self.table.setHorizontalHeaderLabels([
-            tr("g50_month", self.lang),
-            tr("g50_tva_collected", self.lang),
-            tr("g50_tva_ded_immo", self.lang),
-            tr("g50_tva_ded_goods", self.lang),
-            tr("g50_tva_precompte", self.lang),
-            tr("g50_tva_net", self.lang),
-            tr("g50_irg_salaires", self.lang),
-            tr("g50_ibs", self.lang),
-            tr("g50_tap_other", self.lang),
-            tr("g50_total_due", self.lang),
-        ])
+        self._headers = [tr(label, self.lang) for _, label in self._columns]
+        self.table.setHorizontalHeaderLabels(self._headers)
 
     def refresh_data(self) -> None:
-        if not self.fiscal_year_id:
+        self._report_rows = []
+        self.table.setRowCount(0)
+        self.xls_btn.setEnabled(False)
+        self.pdf_btn.setEnabled(False)
+        if not self._fy:
             return
+
         data = self.engine.get_g50_summary(self.fiscal_year_id, month=self.month_combo.currentData())
-        self._last_g50 = data
-        rows = data["rows"]
-        totals = data["totals"]
+        if not data["rows"]:
+            return
 
-        self.table.setRowCount(len(rows) + 1)
-        for r, row in enumerate(rows):
-            net_str = (
-                fmt_amount(row["tva_net_payable"])
-                if row["tva_net_payable"] > 0
-                else (f"-{fmt_amount(row['tva_credit_out'])}" if row["tva_credit_out"] > 0 else "0.00")
-            )
-            vals = [
-                f"{row['month']:02d}",
-                fmt_amount(row["tva_collected"]),
-                fmt_amount(row["tva_ded_immo"]),
-                fmt_amount(row["tva_ded_goods"]),
-                fmt_amount(row["tva_precompte_in"]),
-                net_str,
-                fmt_amount(row["irg_salaires"]),
-                fmt_amount(row["ibs"]),
-                fmt_amount(row["other_taxes"]),
-                fmt_amount(row["total_due"]),
-            ]
-            for c, v in enumerate(vals):
-                it = QTableWidgetItem(v)
-                if c >= 1:
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                self.table.setItem(r, c, it)
-
-        tot_r = len(rows)
+        # Use the same Decimal snapshot for display and both exports.
+        totals = {
+            **data["totals"],
+            "period": tr("totals", self.lang),
+            "tva_precompte_in": "",
+            "tva_credit_out": data["totals"]["ending_credit"],
+        }
+        self._report_rows = [
+            [row[key] for key, _ in self._columns] for row in [*data["rows"], totals]
+        ]
+        company = self.db.get_company(self.company_id)
+        fy = self._fy
+        dates = f"{fy['start_date']} – {fy['end_date']}"
+        selection = self.month_combo.currentText()
+        if is_rtl(self.lang):
+            dates = f"\u2066{dates}\u2069"
+            if self.month_combo.currentData() is not None:
+                selection = f"\u2066{selection}\u2069"
+        self._subtitle = (
+            f"{tr('audit_fiscal_year', self.lang)} {fy['year_label']} "
+            f"({dates}) · {selection} · {company['name']}"
+        )
+        self.table.setRowCount(len(self._report_rows))
         bold = QFont()
         bold.setBold(True)
         tot_bg = QColor("#172554") if self.theme == "dark" else QColor("#DBEAFE")
-        tot_vals = [
-            tr("totals", self.lang),
-            fmt_amount(totals.get("tva_collected", 0)),
-            fmt_amount(totals.get("tva_ded_immo", 0)),
-            fmt_amount(totals.get("tva_ded_goods", 0)),
-            "",
-            fmt_amount(totals.get("tva_net_payable", 0)),
-            fmt_amount(totals.get("irg_salaires", 0)),
-            fmt_amount(totals.get("ibs", 0)),
-            fmt_amount(totals.get("other_taxes", 0)),
-            fmt_amount(totals.get("total_due", 0)),
+        for r, row in enumerate(self._formatted_rows()):
+            for c, value in enumerate(row):
+                item = QTableWidgetItem(value)
+                if c:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if r == len(self._report_rows) - 1:
+                    item.setFont(bold)
+                    item.setBackground(tot_bg)
+                self.table.setItem(r, c, item)
+        self.xls_btn.setEnabled(True)
+        self.pdf_btn.setEnabled(True)
+
+    def _formatted_rows(self) -> list[list[str]]:
+        return [
+            [fmt_amount(v) if isinstance(v, Decimal) else v for v in row]
+            for row in self._report_rows
         ]
-        self.table.verticalHeader().setVisible(False)
-        for c, v in enumerate(tot_vals):
-            it = QTableWidgetItem(v)
-            it.setFont(bold)
-            it.setBackground(tot_bg)
-            if c >= 1:
-                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.table.setItem(tot_r, c, it)
 
     def _export_excel(self) -> None:
+        if not self._report_rows:
+            return
         path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "g50_tva.xlsx", "Excel (*.xlsx)")
         if not path:
             return
-        comp = self.db.get_company(self.company_id)
-        cols = [self.table.horizontalHeaderItem(i).text() for i in range(10)]
-        rows = []
-        for r in self._last_g50.get("rows", []):
-            net_val = r["tva_net_payable"] if r["tva_net_payable"] > 0 else -r["tva_credit_out"]
-            rows.append([
-                f"{r['month']:02d}",
-                r["tva_collected"],
-                r["tva_ded_immo"],
-                r["tva_ded_goods"],
-                r["tva_precompte_in"],
-                net_val,
-                r["irg_salaires"],
-                r["ibs"],
-                r["other_taxes"],
-                r["total_due"],
-            ])
         export_table_to_excel(
-            path,
-            "G50 TVA",
-            [tr("nav_g50", self.lang), comp["name"] if comp else ""],
-            cols,
-            rows,
-            numeric_cols={1, 2, 3, 4, 5, 6, 7, 8, 9},
+            path, "G50 TVA", [self.title_lbl.text(), self._subtitle],
+            self._headers, self._report_rows,
+            numeric_cols=set(range(1, len(self._columns))),
             rtl=is_rtl(self.lang),
         )
         QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
     def _export_pdf(self) -> None:
+        if not self._report_rows:
+            return
         path, _ = QFileDialog.getSaveFileName(self, tr("export_pdf", self.lang), "g50_tva.pdf", "PDF (*.pdf)")
         if not path:
             return
-        comp = self.db.get_company(self.company_id)
-        cols = [self.table.horizontalHeaderItem(i).text() for i in range(10)]
-        rows = []
-        for r in self._last_g50.get("rows", []):
-            net_str = fmt_amount(r["tva_net_payable"]) if r["tva_net_payable"] > 0 else f"-{fmt_amount(r['tva_credit_out'])}"
-            rows.append([
-                f"{r['month']:02d}",
-                fmt_amount(r["tva_collected"]),
-                fmt_amount(r["tva_ded_immo"]),
-                fmt_amount(r["tva_ded_goods"]),
-                fmt_amount(r["tva_precompte_in"]),
-                net_str,
-                fmt_amount(r["irg_salaires"]),
-                fmt_amount(r["ibs"]),
-                fmt_amount(r["other_taxes"]),
-                fmt_amount(r["total_due"]),
-            ])
         export_html_to_pdf(
-            path,
-            tr("nav_g50", self.lang),
-            comp["name"] if comp else "",
-            cols,
-            rows,
+            path, self.title_lbl.text(), self._subtitle,
+            self._headers, self._formatted_rows(),
             lang=self.lang,
-            numeric_cols={1, 2, 3, 4, 5, 6, 7, 8, 9},
+            numeric_cols=set(range(1, len(self._columns))),
             landscape=True,
         )
         QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
