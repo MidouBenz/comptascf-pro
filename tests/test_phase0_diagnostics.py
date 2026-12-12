@@ -107,10 +107,17 @@ def test_iss002_audit_trail_exists(isolated_env):
     assert db.conn.execute("SELECT count(*) FROM audit_log").fetchone()[0] == count
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-003: No backup or restore API exists in Database.")
-def test_iss003_backup_and_restore_supported(isolated_env):
+def test_iss003_backup_and_restore_supported(isolated_env, tmp_path):
     db, _eng, _cid, _fy_id, _journals = isolated_env
     assert hasattr(db, "create_backup") and hasattr(db, "restore_backup")
+    db.set_setting("snapshot", "selected")
+    selected = db.create_backup(tmp_path / "backups")
+    db.set_setting("snapshot", "newer")
+    before = db.restore_backup(selected, confirmed=True)
+    from contextlib import closing
+    with closing(Database(db.db_path)) as restored, closing(Database(before.path)) as retained:
+        assert restored.get_setting("snapshot") == "selected"
+        assert retained.get_setting("snapshot") == "newer"
 
 
 @pytest.mark.xfail(strict=True, reason="ISS-004: close_fiscal_year collapses third-party balances with tiers_id=None.")

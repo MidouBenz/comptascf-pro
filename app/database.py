@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import ExitStack
 from datetime import date
 from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from app.audit import authorize
+from app.maintenance import database_session
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
 from app.reversals import valid_reason
 from app.schema import initialize
@@ -87,12 +89,15 @@ class Database:
             db_path = base_dir / "compta_scf.db"
         elif str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.db_path = str(db_path)
-        self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON;")
-        self.conn.execute("PRAGMA recursive_triggers = ON")
+        self.db_path = str(Path(db_path).resolve()) if str(db_path) != ":memory:" else ":memory:"
+        self._session = ExitStack()
         try:
+            if self.db_path != ":memory:":
+                self._session.enter_context(database_session(self.db_path))
+            self.conn = sqlite3.connect(self.db_path)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON;")
+            self.conn.execute("PRAGMA recursive_triggers = ON")
             initialize(self.conn)
             self.conn.set_authorizer(authorize)
             self._pending_reversal = None
@@ -102,7 +107,24 @@ class Database:
             raise
 
     def close(self) -> None:
-        self.conn.close()
+        # If SQLite refuses close (e.g. wrong thread), retain the lifetime lock.
+        if hasattr(self, "conn"):
+            self.conn.close()
+        self._session.close()
+
+    def create_backup(self, directory):
+        from app.backup import BackupService
+        return BackupService(self.db_path).create_backup(directory)
+
+    def restore_backup(self, selected, *, confirmed=False):
+        """On entering maintenance, close this instance. Reopen after restart."""
+        from app.backup import BackupService
+        return BackupService(self.db_path).restore_backup(selected, confirmed=confirmed, close=self.close_for_restore)
+
+    def close_for_restore(self):
+        if self.conn.in_transaction:
+            raise AccountingValidationError("Finish pending edits before restoring.")
+        self.close()
 
     def ensure_initial_data(self) -> tuple[int, int]:
         """Ensure at least one demo dossier exists on first launch."""

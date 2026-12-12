@@ -21,6 +21,158 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "fr": "Logiciel de comptabilité générale",
         "en": "Desktop General Accounting Suite",
     },
+    # Whole-database backup and recovery
+    "bk_backup": {
+        "ar": "النسخ الاحتياطي والاستعادة",
+        "fr": "Sauvegarde et restauration",
+        "en": "Backup && Restore",
+    },
+    "bk_action": {"ar": "العملية", "fr": "Opération", "en": "Operation"},
+    "bk_pending": {
+        "ar": "أكمل التعديلات المعلقة قبل الاستعادة.",
+        "fr": "Terminez les modifications en cours avant de restaurer.",
+        "en": "Finish pending edits before restoring.",
+    },
+    "bk_restored": {
+        "ar": "تمت استعادة قاعدة البيانات والتحقق منها.",
+        "fr": "Base restaurée et vérifiée.",
+        "en": "Database restored and verified.",
+    },
+    "bk_last": {
+        "ar": "آخر نسخة تلقائية ناجحة",
+        "fr": "Dernière sauvegarde automatique réussie",
+        "en": "Last successful automatic backup",
+    },
+    "bk_scope": {
+        "ar": "تشمل النسخة جميع الشركات والسنوات وسجل التدقيق. احتفظ بملفَي ‎.bak و‎.json معًا.",
+        "fr": "Chaque sauvegarde inclut tous les dossiers, exercices et événements d’audit. Conservez les fichiers .bak et .json ensemble.",
+        "en": "Backups include all companies, years and audit history. Keep the .bak and .json files together.",
+    },
+    "bk_create": {
+        "ar": "إنشاء نسخة…",
+        "fr": "Créer une sauvegarde…",
+        "en": "Create backup…",
+    },
+    "bk_verify": {
+        "ar": "فحص نسخة…",
+        "fr": "Vérifier une sauvegarde…",
+        "en": "Verify backup…",
+    },
+    "bk_integrity": {
+        "ar": "فحص القاعدة الحالية",
+        "fr": "Vérifier la base active",
+        "en": "Check live database",
+    },
+    "bk_restore": {
+        "ar": "استعادة…",
+        "fr": "Restaurer…",
+        "en": "Restore…",
+    },
+    "bk_daily": {
+        "ar": "يوميًا أثناء تشغيل التطبيق",
+        "fr": "Chaque jour si ouvert",
+        "en": "Daily while open",
+    },
+    "bk_keep": {
+        "ar": "عدد النسخ المحفوظة",
+        "fr": "Copies à conserver",
+        "en": "Copies to keep",
+    },
+    "bk_folder": {
+        "ar": "المجلد…",
+        "fr": "Dossier…",
+        "en": "Folder…",
+    },
+    "bk_history": {
+        "ar": "سجل العمليات",
+        "fr": "Historique des opérations",
+        "en": "Operation history",
+    },
+    "bk_manual": {
+        "ar": "يدوي",
+        "fr": "Manuelle",
+        "en": "Manual",
+    },
+    "bk_automatic": {
+        "ar": "تلقائي",
+        "fr": "Automatique",
+        "en": "Automatic",
+    },
+    "bk_pre-restore": {
+        "ar": "قبل الاستعادة",
+        "fr": "Avant restauration",
+        "en": "Before restore",
+    },
+    "bk_rollback": {
+        "ar": "استرجاع",
+        "fr": "Récupération",
+        "en": "Recovery",
+    },
+    "bk_retention": {
+        "ar": "الاحتفاظ",
+        "fr": "Conservation",
+        "en": "Retention",
+    },
+    "bk_removed": {
+        "ar": "حُذفت",
+        "fr": "Supprimée",
+        "en": "Removed",
+    },
+    "bk_verified": {
+        "ar": "تم التحقق",
+        "fr": "Vérifiée",
+        "en": "Verified",
+    },
+    "bk_failed": {
+        "ar": "فشل",
+        "fr": "Échec",
+        "en": "Failed",
+    },
+    "bk_size": {
+        "ar": "بايت",
+        "fr": "Octets",
+        "en": "Bytes",
+    },
+    "bk_schema": {
+        "ar": "المخطط",
+        "fr": "Schéma",
+        "en": "Schema",
+    },
+    "bk_path": {
+        "ar": "الملف",
+        "fr": "Fichier",
+        "en": "File",
+    },
+    "bk_progress": {
+        "ar": "العملية جارية… اترك التطبيق مفتوحًا.",
+        "fr": "Opération en cours… Laissez l’application ouverte.",
+        "en": "Working… Please leave the application open.",
+    },
+    "bk_warning": {
+        "ar": "هل تريد استبدال قاعدة البيانات بالكامل لكل الشركات والسنوات؟ قد تغيب القيود وأحداث التدقيق الأحدث. سيتم الاحتفاظ بنسخة من القاعدة الحالية بعد التحقق منها. أغلق التطبيقات الأخرى أولًا. سيُغلق التطبيق لإعادة تشغيله.",
+        "fr": "Remplacer toute la base de tous les dossiers et exercices ? Des écritures et événements d’audit récents peuvent disparaître. Une sauvegarde vérifiée de la base actuelle sera conservée. Fermez les autres clients. L’application se fermera pour redémarrage.",
+        "en": "Replace the complete database for all companies and years? Newer records and audit events may be absent. A verified pre-restore backup will be retained. Close other clients first. The application will close for restart.",
+    },
+    "bk_restart": {
+        "ar": "أعد تشغيل التطبيق. عند الحاجة إلى الاسترجاع، راجع BACKUP_RESTORE.md.",
+        "fr": "Relancez l’application. Si une récupération est nécessaire, consultez BACKUP_RESTORE.md.",
+        "en": "Restart the application. If recovery is required, follow BACKUP_RESTORE.md.",
+    },
+    "bk_help": {
+        "ar": "تحقق من ملفَي النسخة وصلاحيات المجلد والمساحة المتاحة والاتصالات المفتوحة.",
+        "fr": "Vérifiez les deux fichiers, les droits du dossier, l’espace libre et les clients ouverts.",
+        "en": "Check the backup pair, folder permissions, free space and open clients.",
+    },
+    "bk_legacy": {
+        "ar": "قم بترحيل نسخة معزولة فقط وأنشئ نسخة احتياطية جديدة بالإصدار الرابع.",
+        "fr": "Migrez uniquement une copie isolée et créez une sauvegarde v4.",
+        "en": "Migrate only an isolated copy and create a new v4 backup.",
+    },
+    "bk_saved": {
+        "ar": "حُفظت إعدادات النسخ الاحتياطي.",
+        "fr": "Préférences enregistrées.",
+        "en": "Backup preferences saved.",
+    },
     # Navigation
     "nav_dashboard": {"ar": "لوحة التحكم", "fr": "Tableau de bord", "en": "Dashboard"},
     "nav_dossiers": {"ar": "الملفات والسنوات", "fr": "Dossiers & Exercices", "en": "Companies & Years"},

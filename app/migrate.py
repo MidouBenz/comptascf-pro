@@ -9,6 +9,7 @@ import tempfile
 
 from app.audit import audit_statements, install_audit
 from app.integrity_guards import guard_rules, guard_statements
+from app.maintenance import database_session
 from app.money import MAX_CENTIMES, MoneyError, from_centimes, to_centimes
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
@@ -223,7 +224,7 @@ def migrate(database, *, timeout=5, target_version=VERSION):
     path = Path(database).resolve(strict=True)
     backup = None
     try:
-        with closing(_connect(path, "rw", timeout)) as conn, conn:
+        with database_session(path), closing(_connect(path, "rw", timeout)) as conn, conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA synchronous=FULL")
             conn.execute("BEGIN IMMEDIATE")
