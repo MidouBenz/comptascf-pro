@@ -1,4 +1,4 @@
-"""Standalone v4–v6 snapshot pairs. No initialization or migration on verification."""
+"""Standalone v4–v7 snapshot pairs. No initialization or migration on verification."""
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -18,6 +18,7 @@ from app.audit import audit_statements
 from app.closing_guards import closing_statements
 from app.import_history import consistent_history, import_statements
 from app.integrity_guards import guard_statements
+from app.party_guards import party_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
 from app.schema import VERSION, SchemaError, inspect_schema
@@ -109,13 +110,14 @@ def check_connection(conn):
     if kind == "empty":
         raise SchemaError("Empty database.")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if kind not in ("v4", "v5", "current"):
+    if kind not in ("v4", "v5", "v6", "current"):
         raise SchemaError(f"Legacy v{version}. Run python -m app.migrate on an isolated copy, "
-                          "then create a new v6 backup. See docs/phase1c/BACKUP_RESTORE.md.")
+                          "then create a new v7 backup. See docs/phase1c/BACKUP_RESTORE.md.")
     # Custom trigger bodies could run on the first write after reopening.
     statements = (*guard_statements(), *posting_statements(), *audit_statements(version=version),
                   *reversal_statements(), *(closing_statements() if version >= 5 else ()),
-                  *(import_statements() if version >= 6 else ()))
+                  *(import_statements() if version >= 6 else ()),
+                  *(party_statements() if version >= 7 else ()))
     expected = {sql.strip() for sql in statements if sql.strip().startswith("CREATE TRIGGER")}
     actual = {row[0] for row in conn.execute("SELECT sql FROM sqlite_schema WHERE type='trigger'")}
     if actual != expected:

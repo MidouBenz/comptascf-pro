@@ -299,7 +299,14 @@ def test_stale_draft_rechecks_third_party_ownership(books):
     # An external client with foreign keys off left a dangling reference.
     with closing(sqlite3.connect(db.db_path)) as other, other:
         other.execute("PRAGMA foreign_keys=OFF")
+        # v7 blocks this at the identity change. Recreate the pre-v7 damage
+        # in this synthetic fixture and restore the guard before testing posting.
+        with pytest.raises(sqlite3.IntegrityError):
+            other.execute("UPDATE tiers SET id=2 WHERE id=1")
+        guard = other.execute("SELECT sql FROM sqlite_schema WHERE name='phase1e3_tiers'").fetchone()[0]
+        other.execute("DROP TRIGGER phase1e3_tiers")
         other.execute("UPDATE tiers SET id=2 WHERE id=1")
+        other.execute(guard)
         other.execute("INSERT INTO companies(code,name) VALUES('B','Other')")
         other.execute("INSERT INTO tiers(id,company_id,code,name) VALUES(1,2,'B','Foreign')")
     with pytest.raises(AccountingValidationError, match="err_invalid_posting"):

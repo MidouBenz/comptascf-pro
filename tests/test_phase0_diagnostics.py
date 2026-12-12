@@ -160,6 +160,8 @@ def test_iss004_year_closing_preserves_tiers_balances(isolated_env):
 
 def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
     db, engine, cid, fy_id, journals = isolated_env
+    supplier = db.create_tiers(cid, "S", "Supplier", "supplier", account_code="401")
+    client = db.create_tiers(cid, "C", "Client")
     # Month 1: Deductible VAT 19,000 -> Credit 19,000
     db.save_entry(
         cid,
@@ -171,7 +173,7 @@ def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
         [
             {"account_code": "607", "debit": 100000, "credit": 0},
             {"account_code": "44566", "debit": 19000, "credit": 0},
-            {"account_code": "401", "debit": 0, "credit": 119000},
+            {"account_code": "401", "tiers_id": supplier, "debit": 0, "credit": 119000},
         ],
     )
     before = engine.get_g50_summary(fy_id, month=1)
@@ -184,7 +186,7 @@ def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
         "FV-12",
         "Sale Dec",
         [
-            {"account_code": "411", "debit": "313157.89", "credit": 0},
+            {"account_code": "411", "tiers_id": client, "debit": "313157.89", "credit": 0},
             {"account_code": "700", "debit": 0, "credit": "263157.89"},
             {"account_code": "4457", "debit": 0, "credit": 50000},
         ],
@@ -225,12 +227,13 @@ def test_iss006_excel_import_is_atomic(isolated_env, tmp_path: Path):
 
 def test_iss007_duplicate_excel_import_rejected(isolated_env, tmp_path: Path):
     db, _eng, cid, fy_id, _journals = isolated_env
+    db.create_tiers(cid, "S", "Supplier", "supplier", account_code="401")
     xlsx = tmp_path / "dup.xlsx"
     wb = Workbook()
     ws = wb.active
-    ws.append(["journal_code", "entry_date", "reference", "description", "account_code", "label", "debit", "credit"])
+    ws.append(["journal_code", "entry_date", "reference", "description", "account_code", "label", "debit", "credit", "tiers_code"])
     ws.append(["AC", "2026-03-05", "DUP-REF-1", "Duplicate test", "607", "Elec", 1000.0, 0.0])
-    ws.append(["AC", "2026-03-05", "DUP-REF-1", "Duplicate test", "401", "Supp", 0.0, 1000.0])
+    ws.append(["AC", "2026-03-05", "DUP-REF-1", "Duplicate test", "401", "Supp", 0.0, 1000.0, "S"])
     wb.save(xlsx)
 
     c1, e1 = import_entries_from_excel(db, cid, fy_id, xlsx)
@@ -400,7 +403,6 @@ def test_add03_cross_company_entry_update_rejected(isolated_env):
         )
 
 
-@pytest.mark.xfail(strict=True, reason="ADD-05: is_tiers_required=1 on 401/411 is not enforced in save_entry.")
 def test_add05_tiers_required_enforced(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
     with pytest.raises(AccountingValidationError):
