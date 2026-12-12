@@ -312,7 +312,7 @@ def test_fresh_storage_checks_limits_and_exact_large_aggregates(tmp_path):
             AccountingEngine(db).close_fiscal_year(cid, year)
         assert db.get_fiscal_year(year)["is_closed"] == 0
         assert len(db.get_fiscal_years(cid)) == 1
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 5
         draft = db.save_entry(cid, year, journal, "2026-06-01", "", "", db.get_entry(eid)["lines"], status="draft")
         for table, fields in migration.MONEY_FIELDS.items():
             key = "id" if table == "entries" else "entry_id"

@@ -100,6 +100,8 @@ class Database:
             self.conn.execute("PRAGMA recursive_triggers = ON")
             initialize(self.conn)
             self.conn.set_authorizer(authorize)
+            self._pending_closing = None
+            self.conn.create_function("closing_allowed", 4, lambda *row: row == self._pending_closing)
             self._pending_reversal = None
             self.conn.create_function("reversal_allowed", 4, lambda *row: row == self._pending_reversal)
         except BaseException:
@@ -236,6 +238,15 @@ class Database:
 
     @_atomic_write
     def create_fiscal_year(
+        self,
+        company_id: int,
+        year_label: str,
+        start_date: str,
+        end_date: str,
+    ) -> int:
+        return self._create_fiscal_year(company_id, year_label, start_date, end_date)
+
+    def _create_fiscal_year(
         self,
         company_id: int,
         year_label: str,
@@ -586,6 +597,21 @@ class Database:
         status: str = "validated",
         entry_id: int | None = None,
     ) -> int:
+        return self._save_entry(company_id, fiscal_year_id, journal_id, entry_date, reference, description,
+                                lines, status, entry_id)
+
+    def _save_entry(
+        self,
+        company_id: int,
+        fiscal_year_id: int,
+        journal_id: int,
+        entry_date: str,
+        reference: str,
+        description: str,
+        lines: list[dict[str, Any]],
+        status: str = "validated",
+        entry_id: int | None = None,
+    ) -> int:
         if status not in ("draft", "validated"):
             raise AccountingValidationError("Invalid entry status.")
         fy, journal = self._entry_context(company_id, fiscal_year_id, journal_id, entry_date)
@@ -594,7 +620,7 @@ class Database:
             line.update(
                 line_no=number,
                 account_code=str(line.get("account_code", "")).strip(),
-                tiers_id=line.get("tiers_id") or None,
+                tiers_id=None if line.get("tiers_id") == "" else line.get("tiers_id"),
                 label=str(line.get("label") or description or "").strip(),
             )
         self._check_line_owners(company_id, clean_lines)
@@ -783,6 +809,8 @@ class Database:
         if (not entry or entry["status"] != "validated" or entry["company_id"] != company_id
                 or entry["fiscal_year_id"] != fiscal_year_id or self.reversal_link(original_entry_id)):
             raise AccountingValidationError("err_reversal_invalid")
+        if self.conn.execute("SELECT 1 FROM fiscal_closings WHERE opening_id=?", (original_entry_id,)).fetchone():
+            raise AccountingValidationError("err_duplicate_opening")
         fy, journal = self._check_posting(entry)
         numbers = [line["line_no"] for line in entry["lines"]]
         if any(type(n) is not int or n < 1 for n in numbers) or len(set(numbers)) != len(numbers):

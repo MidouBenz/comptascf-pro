@@ -1,4 +1,4 @@
-"""Standalone v4 snapshot pairs. No initialization or migration on verification."""
+"""Standalone v4/v5 snapshot pairs. No initialization or migration on verification."""
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -15,6 +15,7 @@ from uuid import uuid4
 from app.maintenance import regular
 from app.migrate import _check_database, _connect
 from app.audit import audit_statements
+from app.closing_guards import closing_statements
 from app.integrity_guards import guard_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
@@ -106,13 +107,13 @@ def check_connection(conn):
     kind = inspect_schema(conn)
     if kind == "empty":
         raise SchemaError("Empty database.")
-    if kind != "current":
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if kind not in ("v4", "current"):
         raise SchemaError(f"Legacy v{version}. Run python -m app.migrate on an isolated copy, "
-                          "then create a new v4 backup. See docs/phase1c/BACKUP_RESTORE.md.")
+                          "then create a new v5 backup. See docs/phase1c/BACKUP_RESTORE.md.")
     # Custom trigger bodies could run on the first write after reopening.
-    statements = (*guard_statements(), *posting_statements(), *audit_statements(version=VERSION),
-                  *reversal_statements())
+    statements = (*guard_statements(), *posting_statements(), *audit_statements(version=version),
+                  *reversal_statements(), *(closing_statements() if version >= 5 else ()))
     expected = {sql.strip() for sql in statements if sql.strip().startswith("CREATE TRIGGER")}
     actual = {row[0] for row in conn.execute("SELECT sql FROM sqlite_schema WHERE type='trigger'")}
     if actual != expected:
@@ -130,17 +131,35 @@ def check_connection(conn):
         WHERE a.event_type='entry.reversed' AND r.original_entry_id IS NULL LIMIT 1
     """).fetchone():
         raise SchemaError("Missing reversal history.")
+    if version >= 5 and conn.execute("""
+        SELECT 1 FROM fiscal_closings c
+        JOIN fiscal_years s ON s.id=c.source_id JOIN fiscal_years d ON d.id=c.destination_id
+        LEFT JOIN entries e ON e.id=c.opening_id
+        WHERE s.is_closed<>1 OR s.company_id<>d.company_id OR date(s.end_date,'+1 day') IS NOT d.start_date
+        OR NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.operation_id=c.operation_id
+            AND a.event_type='fiscal_year.closed' AND a.entity_id=s.id)
+        OR NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.operation_id=c.operation_id
+            AND a.event_type='fiscal_year.created' AND a.entity_id=d.id)
+        OR (c.opening_id IS NOT NULL AND (e.status<>'validated' OR e.fiscal_year_id<>d.id
+            OR e.company_id<>s.company_id OR e.entry_date<>d.start_date
+            OR NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.operation_id=c.operation_id
+                AND a.event_type='entry.validated' AND a.entity_id=e.id)))
+        LIMIT 1
+    """).fetchone():
+        raise SchemaError("Inconsistent fiscal closing history.")
+    return version
 
 
 def inspect_file(path):
     standalone(path)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
-        check_connection(conn)
+        version = check_connection(conn)
         pages = conn.execute("PRAGMA page_count").fetchone()[0]
         size = conn.execute("PRAGMA page_size").fetchone()[0]
     with path.open("rb") as stream:
         if stream.read(20)[18:20] != b"\x01\x01" or pages * size != path.stat().st_size:
             raise ValueError("Expected a complete standalone SQLite snapshot.")
+    return version
 
 
 @dataclass(frozen=True)
@@ -164,16 +183,16 @@ def manifest(path):
 
 def verify(path):
     path = Path(path).absolute()
-    inspect_file(path)
+    version = inspect_file(path)
     data = read_json(manifest(path))
-    if (not isinstance(data, dict) or data.get("kind") not in ("manual", "automatic", "pre-restore")
+    if (not isinstance(data, dict) or data.get("kind") not in ("manual", "automatic", "pre-restore", "pre-closing")
             or type(data.get("size")) is not int or type(data.get("schema")) is not int
             or not isinstance(data.get("created"), str)):
         raise ValueError("Invalid backup metadata.")
     created = datetime.fromisoformat(data["created"])
     if created.tzinfo != timezone.utc or created.isoformat(timespec="microseconds") != data["created"]:
         raise ValueError("Invalid UTC timestamp.")
-    result = Snapshot(path, data["created"], data["kind"], path.stat().st_size, checksum(path))
+    result = Snapshot(path, data["created"], data["kind"], path.stat().st_size, checksum(path), version)
     if result.metadata() != data:
         raise ValueError("Checksum or metadata mismatch.")
     return result
@@ -194,10 +213,10 @@ def create_snapshot(source, directory, kind):
 
             reader.backup(dest, pages=256, progress=progress, sleep=0.05)
             dest.execute("PRAGMA journal_mode=DELETE")
-        inspect_file(part)
+        version = inspect_file(part)
         with part.open("r+b") as stream:
             os.fsync(stream.fileno())
-        result = Snapshot(target, utc(), kind, part.stat().st_size, checksum(part))
+        result = Snapshot(target, utc(), kind, part.stat().st_size, checksum(part), version)
         # Publish the database last. A manifest alone is never a usable backup.
         write_json(manifest(target), result.metadata(), replace=False)
         try:

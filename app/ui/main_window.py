@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         self.dossiers_view = DossiersView(self.db, self.engine, self._on_context_changed)
         self.accounts_view = AccountsView(self.db)
         self.entries_view = JournalsEntryView(self.db)
+        self.dossiers_view.opening_requested.connect(self._show_opening)
         self.ledger_view = GrandLivreView(self.db, self.engine)
         self.balance_view = BalanceView(self.db, self.engine)
         self.bilan_view = BilanView(self.db, self.engine)
@@ -362,6 +363,18 @@ class MainWindow(QMainWindow):
         self.db.set_setting("active_fiscal_year_id", str(fiscal_year_id))
         self._refresh_top_selectors()
         self._propagate_context()
+
+    def _show_opening(self, year: int) -> None:
+        if year != self.fiscal_year_id:
+            return
+        entry = self.db.conn.execute(
+            "SELECT opening_id FROM fiscal_closings WHERE destination_id=?", (year,)
+        ).fetchone()
+        if entry and entry[0] is not None:
+            self.entries_view.filter_journal.setCurrentIndex(0)
+            self.entries_view.filter_search.clear()
+            self.navigate("entries")
+            self.entries_view._load_entry(entry[0])
 
     def _propagate_context(self) -> None:
         unique_views = [

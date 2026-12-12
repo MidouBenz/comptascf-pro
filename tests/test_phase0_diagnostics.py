@@ -120,7 +120,6 @@ def test_iss003_backup_and_restore_supported(isolated_env, tmp_path):
         assert retained.get_setting("snapshot") == "newer"
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-004: close_fiscal_year collapses third-party balances with tiers_id=None.")
 def test_iss004_year_closing_preserves_tiers_balances(isolated_env):
     db, engine, cid, fy_id, journals = isolated_env
     c1 = db.create_tiers(cid, "C001", "Client Alpha", "client", account_code="411")
