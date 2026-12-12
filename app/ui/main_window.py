@@ -22,6 +22,7 @@ from app.accounting_engine import AccountingEngine
 from app.database import Database
 from app.i18n import LANGUAGES, is_rtl, tr
 from app.ui.accounts_view import AccountsView
+from app.ui.audit_view import AuditView
 from app.ui.dashboard_view import DashboardView
 from app.ui.dossiers_view import DossiersView
 from app.ui.icons import svg_icon, svg_pixmap
@@ -125,6 +126,7 @@ class MainWindow(QMainWindow):
                     ("bilan", "nav_bilan", "F6", "bilan"),
                     ("tcr", "nav_tcr", "F7", "tcr"),
                     ("g50", "nav_g50", "F8", "g50"),
+                    ("audit", "nav_audit", "", "ledger"),
                 ],
             ),
         ]
@@ -208,6 +210,7 @@ class MainWindow(QMainWindow):
         self.bilan_view = BilanView(self.db, self.engine)
         self.tcr_view = TcrView(self.db, self.engine)
         self.g50_view = G50View(self.db, self.engine)
+        self.audit_view = AuditView(self.db)
 
         self._views = {
             "dashboard": self.dashboard_view,
@@ -221,6 +224,7 @@ class MainWindow(QMainWindow):
             "bilan": self.bilan_view,
             "tcr": self.tcr_view,
             "g50": self.g50_view,
+            "audit": self.audit_view,
         }
         for w in [
             self.dashboard_view,
@@ -232,6 +236,7 @@ class MainWindow(QMainWindow):
             self.bilan_view,
             self.tcr_view,
             self.g50_view,
+            self.audit_view,
         ]:
             self.stack.addWidget(w)
 
@@ -364,6 +369,7 @@ class MainWindow(QMainWindow):
             self.bilan_view,
             self.tcr_view,
             self.g50_view,
+            self.audit_view,
         ]
         for v in unique_views:
             v.set_context(self.company_id, self.fiscal_year_id, self.lang)
