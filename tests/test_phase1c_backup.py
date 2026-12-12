@@ -296,6 +296,92 @@ def test_concurrent_requests(service, selected, monkeypatch, tmp_path):
         assert running.result().kind == "manual"
 
 
+def test_daily_intact_pair_prevents_duplicate_after_restart(service, tmp_path):
+    service.configure(True, tmp_path, 1)
+    saved = service.run_daily()
+    assert BackupService(service.path).run_daily() is None
+    assert verify(saved.path) == saved
+    assert len(list(service.history())) == 1
+
+
+@pytest.mark.parametrize("damage", [
+    "deleted", "corrupt", "missing_manifest", "corrupt_manifest", "replaced", "checksum", "metadata",
+])
+def test_daily_recreates_unverified_pair_without_touching_evidence(service, tmp_path, damage):
+    folder = tmp_path / "daily"
+    service.configure(True, folder, 1)
+    saved = service.run_daily()
+    path, meta = saved.path, manifest(saved.path)
+    if damage == "deleted":
+        path.unlink()
+    elif damage == "corrupt":
+        path.write_bytes(b"invalid SQLite")
+    elif damage == "missing_manifest":
+        meta.unlink()
+    elif damage == "corrupt_manifest":
+        meta.write_bytes(b"{")
+    elif damage == "replaced":
+        # Same bytes, checksum and mtime, different file identity.
+        replacement = tmp_path / "replacement"
+        shutil.copy2(path, replacement)
+        os.replace(replacement, path)
+        assert verify(path) == saved
+    elif damage == "checksum":
+        # Keep the file identity, size and structure intact.
+        info = path.stat()
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("PRAGMA application_id=123")
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        with pytest.raises(ValueError, match="Checksum"):
+            verify(path)
+    else:
+        meta.write_text(json.dumps(dict(saved.metadata(), created="2000-01-01T00:00:00.000000+00:00")))
+        assert verify(path) != saved
+
+    evidence = {p: p.read_bytes() if p.exists() else None for p in (path, meta)}
+    fresh = service.run_daily()
+    assert fresh is not None and fresh.path != path and fresh.kind == "automatic"
+    assert verify(fresh.path) == fresh
+    assert service.run_daily() is None
+    for original, contents in evidence.items():
+        assert (original.read_bytes() if original.exists() else None) == contents
+
+
+def test_daily_failed_recreation_preserves_older_valid_backup(service, tmp_path, monkeypatch):
+    class Yesterday(date):
+        @classmethod
+        def today(cls):
+            return date.today() - timedelta(days=1)
+
+    service.configure(True, tmp_path, 2)
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "date", Yesterday)
+        older = service.run_daily()
+    today = service.run_daily()
+    manifest(today.path).unlink()
+    service.configure(True, tmp_path, 1)
+    monkeypatch.setattr(backup, "create_snapshot", fail)
+    with pytest.raises(OSError, match="disk full"):
+        service.run_daily()
+    assert verify(older.path) == older
+    assert snapshots.checksum(today.path) == today.sha256
+    assert next(service.history())["status"] == "failed"
+
+
+def test_daily_finds_valid_same_day_pair_behind_invalid_latest_record(service, tmp_path):
+    service.configure(True, tmp_path, 1)
+    first = service.run_daily()
+    meta = manifest(first.path)
+    held = meta.rename(tmp_path / "held.json")
+    second = service.run_daily()
+    assert second is not None and second.path != first.path
+    held.rename(meta)
+    second.path.unlink()
+    assert service.run_daily() is None
+    assert verify(first.path) == first
+    assert len(list(service.history())) == 2
+
+
 def test_daily_retention(books, service, selected, tmp_path, monkeypatch):
     folder = selected.path.parent
     assert service.run_daily() is None

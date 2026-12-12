@@ -29,9 +29,11 @@ incomplete pairs and backups with sidecars are refused. Startup never migrates.
 ## Schedule and history
 
 Enable daily backups, select a folder and retention count (1–365, default 7), and
-save. The desktop checks at startup, on enabling and every 15 minutes while open,
-once per local day per destination after success. No exit task or background
-service runs while closed. A worker uses independent connections. Failures are
+save. The desktop checks at startup, on enabling and every 15 minutes while open.
+It skips creation only if a managed backup from today (local time) for this database
+and folder still matches its recorded file identity, manifest, checksum and structural
+checks. Otherwise it creates a new pair and leaves damaged or replaced files alone.
+No backups run while closed. A worker uses independent connections. Failures are
 reported and can be retried. Only after verified publication does retention inspect
 previous successful automatic records for this database and folder. It rechecks
 identity, metadata and integrity. Changed, invalid, unrecognized, manual, migration

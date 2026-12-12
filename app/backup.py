@@ -195,6 +195,21 @@ class BackupService:
                     and re.fullmatch(r"comptascf-automatic-[a-f0-9]{32}\.scf\.bak", path.name)):
                 yield event
 
+    @staticmethod
+    def _verified_managed(event):
+        """Require the original automatic file and its verified, recorded contents."""
+        path = Path(event["destination"])
+        try:
+            item = verify(path)
+            info = regular(path)
+        except (FileNotFoundError, ValueError, sqlite3.DatabaseError):
+            return None
+        if (item.kind != "automatic" or info.st_ino != event.get("inode")
+                or info.st_mtime_ns != event.get("modified")
+                or any(event.get(k) != v for k, v in item.metadata().items())):
+            return None
+        return item
+
     def run_daily(self):
         with self._operation("automatic", self.path, self.preferences) as failure:
             settings = self.settings()
@@ -202,9 +217,18 @@ class BackupService:
                 return None
             failure["destination"] = settings["directory"]
             directory = self._separate(settings["directory"])
-            previous = list(self._managed(directory))
-            if previous and previous[0].get("day") == date.today().isoformat():
-                return None
+            today = date.today().isoformat()
+            previous = []
+            for event in self._managed(directory):
+                if event.get("day") != today:
+                    previous.append(event)
+                    continue
+                # Unverifiable same-day files neither suppress creation nor enter retention.
+                try:
+                    if self._verified_managed(event) is not None:
+                        return None
+                except OSError:
+                    continue
             result = self._create(directory, "automatic")
             failure["action"] = "retention"
             self._retain(previous, settings["keep"] - 1, result)
@@ -212,19 +236,12 @@ class BackupService:
 
     def _retain(self, previous, remaining, newest):
         for event in previous:
-            path = Path(event["destination"])
-            try:
-                item = verify(path)
-                info = regular(path)
-            except (FileNotFoundError, ValueError, sqlite3.DatabaseError):
-                continue  # missing, linked, changed or invalid: never delete
-            if (item.kind != "automatic" or item.created >= newest.created or path == newest.path
-                    or info.st_ino != event.get("inode") or info.st_mtime_ns != event.get("modified")
-                    or any(event.get(k) != v for k, v in item.metadata().items())):
+            item = self._verified_managed(event)
+            if item is None or item.created >= newest.created or item.path == newest.path:
                 continue
             if remaining:
                 remaining -= 1
                 continue
-            path.unlink()
-            manifest(path).unlink()
-            self._record("retention", path, "", status="removed")
+            item.path.unlink()
+            manifest(item.path).unlink()
+            self._record("retention", item.path, "", status="removed")
