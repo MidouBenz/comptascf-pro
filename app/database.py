@@ -8,8 +8,13 @@ from datetime import date
 from functools import wraps
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from app.audit import authorize
+from app.context import (
+    DERIVE, AccountingValidationError, ContextError, identifier, require_company,
+    require_owner, require_year, scoped_read,
+)
 from app.i18n import tr
 from app.maintenance import database_session
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
@@ -17,10 +22,6 @@ from app.party_guards import missing_party
 from app.reversals import valid_reason
 from app.schema import initialize
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
-
-
-class AccountingValidationError(ValueError):
-    """Raised when an accounting rule or constraint is violated."""
 
 
 class LinePartyError(AccountingValidationError):
@@ -102,6 +103,7 @@ class Database:
         elif str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db_path = str(Path(db_path).resolve()) if str(db_path) != ":memory:" else ":memory:"
+        self._import_previews = WeakKeyDictionary()
         self._session = ExitStack()
         try:
             if self.db_path != ":memory:":
@@ -146,8 +148,7 @@ class Database:
         if not companies:
             company_id, fy_id = seed_demo_data(self)
             self.set_setting("language", "ar")
-            self.set_setting("active_company_id", str(company_id))
-            self.set_setting("active_fiscal_year_id", str(fy_id))
+            self.save_selection(company_id, fy_id)
             return company_id, fy_id
         def setting_id(key):
             try:
@@ -159,21 +160,24 @@ class Database:
         if c_id not in company_ids:
             c_id = company_ids[0]
         fys = self.get_fiscal_years(c_id)
-        if not fys:
-            for candidate in company_ids:
-                candidate_years = self.get_fiscal_years(candidate)
-                if candidate_years:
-                    c_id, fys = candidate, candidate_years
-                    break
         fy_id = setting_id("active_fiscal_year_id")
         if fy_id not in {f["id"] for f in fys}:
             fy_id = fys[0]["id"] if fys else 0
-        with self.conn:
-            self.conn.executemany(
-                "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                [("active_company_id", str(c_id)), ("active_fiscal_year_id", str(fy_id))],
-            )
+        self.save_selection(c_id, fy_id)
         return c_id, fy_id
+
+    @_atomic_write
+    def save_selection(self, c_id, fy_id):
+        """Persist both preferences together. Zero denotes an explicitly yearless dossier."""
+        if type(fy_id) is int and fy_id == 0:
+            if self.get_fiscal_years(c_id):
+                raise ContextError()
+        else:
+            require_year(self.conn, fy_id, c_id)
+        self.conn.executemany(
+            "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [("active_company_id", str(c_id)), ("active_fiscal_year_id", str(fy_id))],
+        )
 
     # --- Settings ---
     def get_setting(self, key: str, default: str = "") -> str:
@@ -193,6 +197,7 @@ class Database:
         return [dict(r) for r in rows]
 
     def get_company(self, company_id: int) -> dict[str, Any] | None:
+        identifier(company_id)
         row = self.conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
         return dict(row) if row else None
 
@@ -220,6 +225,7 @@ class Database:
 
     @_atomic_write
     def update_company(self, company_id: int, **fields: Any) -> None:
+        require_company(self.conn, company_id)
         allowed = {"code", "name", "nif", "nis", "rc", "ai", "address", "activity", "currency"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
@@ -232,19 +238,25 @@ class Database:
 
     @_atomic_write
     def delete_company(self, company_id: int) -> None:
+        require_company(self.conn, company_id)
         if self.conn.execute("SELECT 1 FROM fiscal_years WHERE company_id=? AND is_closed=1 UNION ALL SELECT 1 FROM entries WHERE company_id=? LIMIT 1", (company_id, company_id)).fetchone():
             raise AccountingValidationError("Company contains accounting entries or closed years; deletion prohibited.")
         self.conn.execute("DELETE FROM companies WHERE id = ?", (company_id,))
 
     # --- Fiscal Years ---
+    @scoped_read
     def get_fiscal_years(self, company_id: int) -> list[dict[str, Any]]:
+        require_company(self.conn, company_id)
         rows = self.conn.execute(
             "SELECT * FROM fiscal_years WHERE company_id = ? ORDER BY start_date DESC",
             (company_id,),
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_fiscal_year(self, fy_id: int) -> dict[str, Any] | None:
+    def get_fiscal_year(self, fy_id: int, *, company_id=DERIVE) -> dict[str, Any] | None:
+        if company_id is not DERIVE:
+            return require_year(self.conn, fy_id, company_id)
+        identifier(fy_id)
         row = self.conn.execute("SELECT * FROM fiscal_years WHERE id = ?", (fy_id,)).fetchone()
         return dict(row) if row else None
 
@@ -265,6 +277,7 @@ class Database:
         start_date: str,
         end_date: str,
     ) -> int:
+        require_company(self.conn, company_id)
         _valid_date(start_date)
         _valid_date(end_date)
         if start_date > end_date:
@@ -279,13 +292,15 @@ class Database:
         return int(cur.lastrowid)
 
     @_atomic_write
-    def set_fiscal_year_closed(self, fy_id: int, is_closed: bool) -> None:
+    def set_fiscal_year_closed(self, fy_id: int, is_closed: bool, *, company_id=DERIVE) -> None:
+        require_year(self.conn, fy_id, company_id)
         self.conn.execute("UPDATE fiscal_years SET is_closed = ? WHERE id = ?", (1 if is_closed else 0, fy_id))
 
     # --- SCF Accounts ---
     @_atomic_write
     def seed_scf_accounts(self, company_id: int) -> int:
         """Insert Algerian SCF accounts if not already present. Returns number inserted."""
+        require_company(self.conn, company_id)
         count = 0
         for row in SCF_ACCOUNTS:
             code = row[0]
@@ -306,6 +321,7 @@ class Database:
                 count += 1
         return count
 
+    @scoped_read
     def get_accounts(
         self,
         company_id: int,
@@ -313,6 +329,7 @@ class Database:
         only_detail: bool = False,
         search: str = "",
     ) -> list[dict[str, Any]]:
+        require_company(self.conn, company_id)
         query = "SELECT * FROM accounts WHERE company_id = ?"
         params: list[Any] = [company_id]
         if class_num is not None:
@@ -328,7 +345,9 @@ class Database:
         rows = self.conn.execute(query, params).fetchall()
         return [dict(r) for r in rows]
 
+    @scoped_read
     def get_account(self, company_id: int, code: str) -> dict[str, Any] | None:
+        require_company(self.conn, company_id)
         row = self.conn.execute(
             "SELECT * FROM accounts WHERE company_id = ? AND code = ?",
             (company_id, code.strip()),
@@ -349,6 +368,8 @@ class Database:
         is_tiers_required: int | None = None,
         is_active: int = 1,
     ) -> None:
+        if parent_code.strip():
+            self._check_account_link(company_id, parent_code)
         self._upsert_account(company_id, code, label_ar, label_fr, label_en, account_type, normal_side,
                              parent_code, is_tiers_required, is_active)
 
@@ -365,6 +386,7 @@ class Database:
         is_tiers_required: int | None = None,
         is_active: int = 1,
     ) -> None:
+        require_company(self.conn, company_id)
         code = code.strip()
         if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
             raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
@@ -414,6 +436,8 @@ class Database:
 
     @_atomic_write
     def delete_account(self, company_id: int, code: str) -> None:
+        if not self.get_account(company_id, code):
+            raise ContextError()
         used = self.conn.execute(
             """
             SELECT 1 FROM entry_lines el
@@ -421,14 +445,21 @@ class Database:
             WHERE e.company_id = ? AND el.account_code = ?
             LIMIT 1
             """,
-            (company_id, code),
+            (company_id, code.strip()),
         ).fetchone()
         if used:
             raise AccountingValidationError(f"Account {code} is used in existing entries and cannot be deleted.")
-        self.conn.execute("DELETE FROM accounts WHERE company_id = ? AND code = ?", (company_id, code))
+        self.conn.execute("DELETE FROM accounts WHERE company_id = ? AND code = ?", (company_id, code.strip()))
+
+    def _check_account_link(self, company_id, code):
+        if not isinstance(code, str) or not self.get_account(company_id, code):
+            raise ContextError()
+        return code.strip()
 
     # --- Tiers ---
+    @scoped_read
     def get_tiers(self, company_id: int, tiers_type: str | None = None, search: str = "") -> list[dict[str, Any]]:
+        require_company(self.conn, company_id)
         query = "SELECT * FROM tiers WHERE company_id = ?"
         params: list[Any] = [company_id]
         if tiers_type:
@@ -452,8 +483,11 @@ class Database:
         rc: str = "",
         phone: str = "",
         address: str = "",
-        account_code: str = "411",
+        account_code: str | None = None,
     ) -> int:
+        require_company(self.conn, company_id)
+        # An omitted default remains a local code hint even before chart seeding.
+        account_code = "411" if account_code is None else self._check_account_link(company_id, account_code)
         cur = self.conn.execute(
             """
             INSERT INTO tiers(company_id, code, name, tiers_type, nif, rc, phone, address, account_code)
@@ -464,7 +498,10 @@ class Database:
         return int(cur.lastrowid)
 
     @_atomic_write
-    def update_tiers(self, tiers_id: int, **fields: Any) -> None:
+    def update_tiers(self, tiers_id: int, *, company_id=DERIVE, **fields: Any) -> None:
+        party = require_owner(self.conn, "tiers", tiers_id, company_id)
+        if "account_code" in fields:
+            fields["account_code"] = self._check_account_link(party["company_id"], fields["account_code"])
         allowed = {"code", "name", "tiers_type", "nif", "rc", "phone", "address", "account_code"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
@@ -484,7 +521,7 @@ class Database:
         rc: str = "",
         phone: str = "",
         address: str = "",
-        account_code: str = "411",
+        account_code: str | None = None,
     ) -> int:
         return self._upsert_tiers(company_id, code, name, tiers_type, nif, rc, phone, address, account_code)
 
@@ -498,9 +535,11 @@ class Database:
         rc: str = "",
         phone: str = "",
         address: str = "",
-        account_code: str = "411",
+        account_code: str | None = None,
     ) -> int:
+        require_company(self.conn, company_id)
         code = code.strip().upper()
+        account_code = "411" if account_code is None else self._check_account_link(company_id, account_code)
         if not code or not name.strip():
             raise AccountingValidationError("Third party code and name are required.")
         self.conn.execute(
@@ -516,13 +555,14 @@ class Database:
                 address=excluded.address,
                 account_code=excluded.account_code
             """,
-            (company_id, code, name.strip(), tiers_type, nif.strip(), rc.strip(), phone.strip(), address.strip(), account_code.strip() or "411"),
+            (company_id, code, name.strip(), tiers_type, nif.strip(), rc.strip(), phone.strip(), address.strip(), account_code),
         )
         row = self.conn.execute("SELECT id FROM tiers WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
         return int(row["id"])
 
     @_atomic_write
-    def delete_tiers(self, tiers_id: int) -> None:
+    def delete_tiers(self, tiers_id: int, *, company_id=DERIVE) -> None:
+        require_owner(self.conn, "tiers", tiers_id, company_id)
         used = self.conn.execute("SELECT 1 FROM entry_lines WHERE tiers_id = ? LIMIT 1", (tiers_id,)).fetchone()
         if used:
             raise AccountingValidationError("Third party is referenced in journal entries and cannot be deleted.")
@@ -531,6 +571,7 @@ class Database:
     # --- Journals ---
     @_atomic_write
     def seed_default_journals(self, company_id: int) -> None:
+        require_company(self.conn, company_id)
         for j in DEFAULT_JOURNALS:
             exists = self.conn.execute(
                 "SELECT 1 FROM journals WHERE company_id = ? AND code = ?",
@@ -545,11 +586,17 @@ class Database:
                     (company_id, *j),
                 )
 
+    @scoped_read
     def get_journals(self, company_id: int) -> list[dict[str, Any]]:
+        require_company(self.conn, company_id)
         rows = self.conn.execute("SELECT * FROM journals WHERE company_id = ? ORDER BY code ASC", (company_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def get_journal(self, journal_id: int) -> dict[str, Any] | None:
+    @scoped_read
+    def get_journal(self, journal_id: int, *, company_id=DERIVE) -> dict[str, Any] | None:
+        if company_id is not DERIVE:
+            return require_owner(self.conn, "journals", journal_id, company_id)
+        identifier(journal_id)
         row = self.conn.execute("SELECT * FROM journals WHERE id = ?", (journal_id,)).fetchone()
         return dict(row) if row else None
 
@@ -564,6 +611,9 @@ class Database:
         journal_type: str = "general",
         counterpart_account: str = "",
     ) -> int:
+        require_company(self.conn, company_id)
+        if counterpart_account:
+            counterpart_account = self._check_account_link(company_id, counterpart_account)
         code = code.strip().upper()
         self.conn.execute(
             """
@@ -582,7 +632,8 @@ class Database:
         return int(row["id"])
 
     @_atomic_write
-    def delete_journal(self, journal_id: int) -> None:
+    def delete_journal(self, journal_id: int, *, company_id=DERIVE) -> None:
+        require_owner(self.conn, "journals", journal_id, company_id)
         used = self.conn.execute("SELECT 1 FROM entries WHERE journal_id = ? LIMIT 1", (journal_id,)).fetchone()
         if used:
             raise AccountingValidationError("Journal contains entries and cannot be deleted.")
@@ -606,17 +657,13 @@ class Database:
         self, company_id: int, fiscal_year_id: int, journal_id: int, entry_date: str
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         _valid_date(entry_date)
-        fy = self.get_fiscal_year(fiscal_year_id)
-        if not fy or fy["company_id"] != company_id:
-            raise AccountingValidationError("Invalid fiscal year.")
+        fy = require_year(self.conn, fiscal_year_id, company_id)
         if fy["is_closed"]:
             raise AccountingValidationError("err_closed_year")
         if not (fy["start_date"] <= entry_date <= fy["end_date"]):
             raise AccountingValidationError("err_date_range")
 
-        journal = self.get_journal(journal_id)
-        if not journal or journal["company_id"] != company_id:
-            raise AccountingValidationError("Invalid journal.")
+        journal = require_owner(self.conn, "journals", journal_id, company_id)
         return fy, journal
 
     def _check_line_owners(
@@ -707,13 +754,9 @@ class Database:
             )
             entry_id = int(cur.lastrowid)
         else:
-            existing = self.get_entry(entry_id)
-            if not existing:
-                raise AccountingValidationError("Entry not found.")
+            existing = self.get_entry(entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
             if existing["status"] == "validated":
                 raise AccountingValidationError("err_validated_readonly")
-            if existing["company_id"] != company_id or existing["fiscal_year_id"] != fiscal_year_id:
-                raise AccountingValidationError("Entry belongs to another company or fiscal year.")
             # The header guard also rejects an incomplete draft. Remove its old
             # lines only after validating the entire replacement, in this transaction.
             repair = self._missing_parties(entry_id)
@@ -760,6 +803,21 @@ class Database:
             self._post_draft(entry_id)
         return entry_id
 
+    def _check_entry_owners(self, company_id, fiscal_year_id):
+        """Never silently drop a damaged header or foreign line from the books."""
+        if self.conn.execute("""
+            SELECT 1 FROM entries e
+            LEFT JOIN journals j ON j.id=e.journal_id AND j.company_id=e.company_id
+            LEFT JOIN entry_lines l ON l.entry_id=e.id
+            LEFT JOIN tiers t ON t.id=l.tiers_id AND t.company_id=e.company_id
+            LEFT JOIN accounts a ON a.company_id=e.company_id AND a.code=l.account_code
+            WHERE e.fiscal_year_id=? AND (e.company_id<>? OR j.id IS NULL
+                OR (l.tiers_id IS NOT NULL AND t.id IS NULL) OR (l.id IS NOT NULL AND a.id IS NULL))
+            LIMIT 1
+        """, (fiscal_year_id, company_id)).fetchone():
+            raise ContextError()
+
+    @scoped_read
     def get_entries(
         self,
         fiscal_year_id: int,
@@ -768,7 +826,12 @@ class Database:
         search: str = "",
         from_date: str = "",
         to_date: str = "",
+        *, company_id=DERIVE,
     ) -> list[dict[str, Any]]:
+        company_id = require_year(self.conn, fiscal_year_id, company_id)["company_id"]
+        if journal_id is not None:
+            require_owner(self.conn, "journals", journal_id, company_id)
+        self._check_entry_owners(company_id, fiscal_year_id)
         if from_date:
             _valid_date(from_date)
         if to_date:
@@ -780,10 +843,10 @@ class Database:
                    j.name_fr AS journal_name_fr, j.name_en AS journal_name_en,
                    j.journal_type
             FROM entries e
-            JOIN journals j ON j.id = e.journal_id
-            WHERE e.fiscal_year_id = ?
+            JOIN journals j ON j.id = e.journal_id AND j.company_id = e.company_id
+            WHERE e.fiscal_year_id = ? AND e.company_id = ?
         """
-        params: list[Any] = [fiscal_year_id]
+        params: list[Any] = [fiscal_year_id, company_id]
         if journal_id is not None:
             query += " AND e.journal_id = ?"
             params.append(journal_id)
@@ -803,19 +866,28 @@ class Database:
         query += " ORDER BY e.entry_date DESC, e.id DESC"
         return [dzd_row(r, ("total_debit", "total_credit")) for r in self.conn.execute(query, params)]
 
-    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
+    @scoped_read
+    def get_entry(self, entry_id: int, *, company_id=DERIVE, fiscal_year_id=DERIVE) -> dict[str, Any] | None:
+        identifier(entry_id)
         row = self.conn.execute(
             """
             SELECT e.*, j.code AS journal_code, j.name_ar AS journal_name_ar,
                    j.name_fr AS journal_name_fr, j.name_en AS journal_name_en
             FROM entries e
-            JOIN journals j ON j.id = e.journal_id
+            JOIN journals j ON j.id = e.journal_id AND j.company_id = e.company_id
             WHERE e.id = ?
             """,
             (entry_id,),
         ).fetchone()
         if not row:
-            return None
+            if company_id is DERIVE and fiscal_year_id is DERIVE:
+                return None
+            raise ContextError()
+        if company_id is not DERIVE and identifier(company_id) != row["company_id"]:
+            raise ContextError()
+        if fiscal_year_id is not DERIVE and identifier(fiscal_year_id) != row["fiscal_year_id"]:
+            raise ContextError()
+        require_year(self.conn, row["fiscal_year_id"], row["company_id"])
         data = dzd_row(row, ("total_debit", "total_credit"))
         lines = self.conn.execute(
             """
@@ -823,23 +895,29 @@ class Database:
                    t.code AS tiers_code, t.name AS tiers_name
             FROM entry_lines el
             LEFT JOIN accounts a ON a.company_id = ? AND a.code = el.account_code
-            LEFT JOIN tiers t ON t.id = el.tiers_id
+            LEFT JOIN tiers t ON t.id = el.tiers_id AND t.company_id = ?
             WHERE el.entry_id = ?
             ORDER BY el.line_no ASC
             """,
-            (data["company_id"], entry_id),
+            (data["company_id"], data["company_id"], entry_id),
         ).fetchall()
+        # Legacy inspection can still diagnose a damaged draft without foreign labels.
+        if (company_id is not DERIVE or fiscal_year_id is not DERIVE) and any(
+            line["label_en"] is None or (line["tiers_id"] is not None and line["tiers_code"] is None)
+            for line in lines
+        ):
+            raise ContextError()
         data["lines"] = [dzd_row(line, ("debit", "credit")) for line in lines]
         return data
 
     @_atomic_write
-    def validate_entry(self, entry_id: int) -> None:
-        self._post_draft(entry_id)
+    def validate_entry(self, entry_id: int, *, company_id=DERIVE, fiscal_year_id=DERIVE) -> None:
+        self._post_draft(entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
 
-    def _post_draft(self, entry_id: int) -> None:
-        entry = self.get_entry(entry_id)
+    def _post_draft(self, entry_id: int, *, company_id=DERIVE, fiscal_year_id=DERIVE) -> None:
+        entry = self.get_entry(entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
         if not entry:
-            raise AccountingValidationError("Entry not found.")
+            raise ContextError()
         if entry["status"] == "validated":
             raise AccountingValidationError("err_validated_readonly")
         self._check_posting(entry)
@@ -864,19 +942,28 @@ class Database:
             raise AccountingValidationError("Stored entry totals disagree with its lines.")
         return context
 
-    def reversal_link(self, entry_id: int) -> dict | None:
+    @scoped_read
+    def reversal_link(self, entry_id: int, *, company_id=DERIVE, fiscal_year_id=DERIVE) -> dict | None:
+        if not self.get_entry(entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id):
+            raise ContextError()
         row = self.conn.execute("""
-            SELECT link.*, o.entry_number AS original_number, r.entry_number AS reversal_number
+            SELECT link.*, o.company_id=r.company_id AND o.fiscal_year_id=r.fiscal_year_id AS same_scope,
+                   o.entry_number AS original_number, r.entry_number AS reversal_number
             FROM entry_reversals link
             JOIN entries o ON o.id=link.original_entry_id JOIN entries r ON r.id=link.reversal_entry_id
             WHERE link.original_entry_id=? OR link.reversal_entry_id=?
         """, (entry_id, entry_id)).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        result = dict(row)
+        if not result.pop("same_scope"):
+            raise ContextError()
+        return result
 
     def _reversal_source(self, company_id, fiscal_year_id, original_entry_id):
-        entry = self.get_entry(original_entry_id)
-        if (not entry or entry["status"] != "validated" or entry["company_id"] != company_id
-                or entry["fiscal_year_id"] != fiscal_year_id or self.reversal_link(original_entry_id)):
+        require_year(self.conn, fiscal_year_id, company_id)
+        entry = self.get_entry(original_entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
+        if entry["status"] != "validated" or self.reversal_link(original_entry_id):
             raise AccountingValidationError("err_reversal_invalid")
         if self.conn.execute("SELECT 1 FROM fiscal_closings WHERE opening_id=?", (original_entry_id,)).fetchone():
             raise AccountingValidationError("err_duplicate_opening")
@@ -886,6 +973,7 @@ class Database:
             raise AccountingValidationError("err_invalid_posting")
         return entry, fy, journal
 
+    @scoped_read
     def can_reverse_entry(self, company_id: int, fiscal_year_id: int, original_entry_id: int) -> bool:
         try:
             self._reversal_source(company_id, fiscal_year_id, original_entry_id)
@@ -952,13 +1040,26 @@ class Database:
         return reversal_id
 
     @_atomic_write
-    def delete_entry(self, entry_id: int) -> None:
-        entry = self.get_entry(entry_id)
+    def delete_entry(self, entry_id: int, *, company_id=DERIVE, fiscal_year_id=DERIVE) -> None:
+        entry = self.get_entry(entry_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
         if not entry:
-            return
+            raise ContextError()
         if entry["status"] == "validated":
             raise AccountingValidationError("err_validated_readonly")
         fy = self.get_fiscal_year(entry["fiscal_year_id"])
         if fy and fy["is_closed"]:
             raise AccountingValidationError("err_closed_year")
         self.conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
+
+    @scoped_read
+    def opening_entry_id(self, company_id, fiscal_year_id):
+        require_year(self.conn, fiscal_year_id, company_id)
+        link = self.conn.execute(
+            "SELECT source_id,opening_id FROM fiscal_closings WHERE destination_id=?", (fiscal_year_id,)
+        ).fetchone()
+        if link:
+            require_year(self.conn, link["source_id"], company_id)
+            if link["opening_id"] is not None:
+                self.get_entry(link["opening_id"], company_id=company_id, fiscal_year_id=fiscal_year_id)
+            return link["opening_id"]
+        return None

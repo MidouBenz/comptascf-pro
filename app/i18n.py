@@ -374,6 +374,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "fr": "Actualisation impossible. Rouvrez le dossier.",
         "en": "Refresh failed. Reopen the company.",
     },
+    "err_context": {
+        "ar": "السياق المحاسبي غير صالح أو تغيّر. تحقق من المؤسسة والسنة المالية والسجل المحدد.",
+        "fr": "Contexte comptable invalide ou modifié. Vérifiez le dossier, l’exercice et la sélection.",
+        "en": "Invalid or changed accounting context. Check the company, fiscal year and selected record.",
+    },
+    "no_year": {
+        "ar": "لا توجد سنة مالية. أضف سنة من شاشة المؤسسات.",
+        "fr": "Aucun exercice. Ajoutez un exercice dans les dossiers.",
+        "en": "No fiscal year. Add one in Dossiers.",
+    },
     "close_scope": {
         "ar": "تحقق من المؤسسة والسنة المحددة.",
         "fr": "Vérifiez le dossier et l’exercice sélectionnés.",

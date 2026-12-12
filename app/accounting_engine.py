@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from app import closing
+from app.context import DERIVE, require_year, scoped_read
 from app.database import AccountingValidationError, Database
 from app.money import ZERO, MoneyError, dzd_row, exact_calculation
 
@@ -22,13 +23,17 @@ class AccountingEngine:
     def _get_account_map(self, company_id: int) -> dict[str, dict[str, Any]]:
         return {a["code"]: a for a in self.db.get_accounts(company_id)}
 
+    @scoped_read
     def _fetch_posted_lines(
         self,
         fiscal_year_id: int,
         from_date: str = "",
         to_date: str = "",
         include_drafts: bool = False,
+        *, company_id=DERIVE,
     ) -> list[dict[str, Any]]:
+        company_id = require_year(self.db.conn, fiscal_year_id, company_id)["company_id"]
+        self.db._check_entry_owners(company_id, fiscal_year_id)
         query = """
             SELECT el.id, el.entry_id, el.line_no, el.account_code, el.tiers_id,
                    el.label, el.debit_centimes, el.credit_centimes,
@@ -37,11 +42,11 @@ class AccountingEngine:
                    t.code AS tiers_code, t.name AS tiers_name
             FROM entry_lines el
             JOIN entries e ON e.id = el.entry_id
-            JOIN journals j ON j.id = e.journal_id
-            LEFT JOIN tiers t ON t.id = el.tiers_id
-            WHERE e.fiscal_year_id = ?
+            JOIN journals j ON j.id = e.journal_id AND j.company_id = e.company_id
+            LEFT JOIN tiers t ON t.id = el.tiers_id AND t.company_id = e.company_id
+            WHERE e.fiscal_year_id = ? AND e.company_id = ?
         """
-        params: list[Any] = [fiscal_year_id]
+        params: list[Any] = [fiscal_year_id, company_id]
         if not include_drafts:
             query += " AND e.status = 'validated'"
         if from_date:
@@ -62,6 +67,7 @@ class AccountingEngine:
             lines.append(line)
         return lines
 
+    @scoped_read
     @exact_calculation()
     def get_grand_livre(
         self,
@@ -74,12 +80,11 @@ class AccountingEngine:
         include_drafts: bool = False,
     ) -> list[dict[str, Any]]:
         """Return General Ledger grouped by account with running balances."""
-        fy = self.db.get_fiscal_year(fiscal_year_id)
-        if not fy:
-            return []
+        fy = require_year(self.db.conn, fiscal_year_id, company_id)
         acc_map = self._get_account_map(company_id)
         all_lines = self._fetch_posted_lines(
             fiscal_year_id,
+            company_id=company_id,
             from_date="",
             to_date=to_date or fy["end_date"],
             include_drafts=include_drafts,
@@ -154,6 +159,7 @@ class AccountingEngine:
             result.append(b)
         return result
 
+    @scoped_read
     @exact_calculation()
     def get_trial_balance(
         self,
@@ -166,9 +172,7 @@ class AccountingEngine:
         include_drafts: bool = False,
     ) -> dict[str, Any]:
         """Compute 6-column Trial Balance (Balance Générale)."""
-        fy = self.db.get_fiscal_year(fiscal_year_id)
-        if not fy:
-            return {"rows": [], "totals": {}}
+        fy = require_year(self.db.conn, fiscal_year_id, company_id)
 
         eff_from = from_date or fy["start_date"]
         eff_to = to_date or fy["end_date"]
@@ -176,6 +180,7 @@ class AccountingEngine:
         accounts = self.db.get_accounts(company_id, class_num=class_num, only_detail=True)
         lines = self._fetch_posted_lines(
             fiscal_year_id,
+            company_id=company_id,
             from_date="",
             to_date=eff_to,
             include_drafts=include_drafts,
@@ -245,15 +250,19 @@ class AccountingEngine:
 
         return {"rows": rows, "totals": totals}
 
+    @scoped_read
     @exact_calculation()
     def _get_account_net_balances(
         self,
         fiscal_year_id: int,
         to_date: str = "",
         include_drafts: bool = False,
+        *, company_id=DERIVE,
     ) -> dict[str, Decimal]:
         """Return signed net balance (debit - credit) per account_code."""
-        lines = self._fetch_posted_lines(fiscal_year_id, to_date=to_date, include_drafts=include_drafts)
+        lines = self._fetch_posted_lines(
+            fiscal_year_id, company_id=company_id, to_date=to_date, include_drafts=include_drafts
+        )
         balances: dict[str, Decimal] = defaultdict(Decimal)
         for ln in lines:
             balances[ln["account_code"]] += ln["debit"] - ln["credit"]
@@ -271,15 +280,19 @@ class AccountingEngine:
                 total += -val if credit_positive else val
         return total
 
+    @scoped_read
     @exact_calculation()
     def get_tcr(
         self,
         fiscal_year_id: int,
         to_date: str = "",
         include_drafts: bool = False,
+        *, company_id=DERIVE,
     ) -> dict[str, Any]:
         """Compute Algerian SCF Tableau des Comptes de Résultats (TCR)."""
-        bal = self._get_account_net_balances(fiscal_year_id, to_date=to_date, include_drafts=include_drafts)
+        bal = self._get_account_net_balances(
+            fiscal_year_id, company_id=company_id, to_date=to_date, include_drafts=include_drafts
+        )
 
         # Class 7 products are credit-positive; Class 6 charges are debit-positive
         c70 = self._sum_prefixes(bal, ("70",), credit_positive=True)
@@ -354,16 +367,22 @@ class AccountingEngine:
             "resultat_operationnel": resultat_operationnel,
         }
 
+    @scoped_read
     @exact_calculation()
     def get_bilan(
         self,
         fiscal_year_id: int,
         to_date: str = "",
         include_drafts: bool = False,
+        *, company_id=DERIVE,
     ) -> dict[str, Any]:
         """Compute Algerian SCF Balance Sheet (Bilan Actif & Passif) ensuring Actif Net == Passif."""
-        bal = self._get_account_net_balances(fiscal_year_id, to_date=to_date, include_drafts=include_drafts)
-        tcr = self.get_tcr(fiscal_year_id, to_date=to_date, include_drafts=include_drafts)
+        bal = self._get_account_net_balances(
+            fiscal_year_id, company_id=company_id, to_date=to_date, include_drafts=include_drafts
+        )
+        tcr = self.get_tcr(
+            fiscal_year_id, company_id=company_id, to_date=to_date, include_drafts=include_drafts
+        )
 
         # Helper to split mixed accounts (like 455, 467, 4458) by net sign
         def sum_debit_only(prefixes: tuple[str, ...]) -> Decimal:
@@ -492,18 +511,18 @@ class AccountingEngine:
             periods.extend(date(year, m, 1) for m in range(first, last + 1))
         return periods
 
+    @scoped_read
     @exact_calculation()
     def get_g50_summary(
         self,
         fiscal_year_id: int,
         month: int | None = None,
+        *, company_id=DERIVE,
     ) -> dict[str, Any]:
         """Report the fiscal year or one uniquely identifiable calendar month."""
         if month is not None and (type(month) is not int or not 1 <= month <= 12):
             raise AccountingValidationError("G50 month must be an integer from 1 to 12.")
-        fy = self.db.get_fiscal_year(fiscal_year_id)
-        if not fy:
-            return {"rows": [], "totals": {}}
+        fy = require_year(self.db.conn, fiscal_year_id, company_id)
 
         periods = self.g50_periods(fy)
         cutoff = fy["end_date"]
@@ -516,7 +535,8 @@ class AccountingEngine:
             last_day = monthrange(selected.year, month)[1]
             cutoff = min(cutoff, selected.replace(day=last_day).isoformat())
 
-        lines = self._fetch_posted_lines(fiscal_year_id, from_date=fy["start_date"], to_date=cutoff)
+        lines = self._fetch_posted_lines(fiscal_year_id, company_id=fy["company_id"],
+                                         from_date=fy["start_date"], to_date=cutoff)
         monthly = {
             period: {
                 "tva_collected": ZERO,
@@ -582,16 +602,18 @@ class AccountingEngine:
         }
         return {"rows": rows, "totals": totals}
 
+    @scoped_read
     @exact_calculation()
     def get_dashboard_kpis(self, company_id: int, fiscal_year_id: int) -> dict[str, Any]:
         """Compute KPI cards and class totals for Dashboard."""
-        bilan = self.get_bilan(fiscal_year_id)
-        tcr = self.get_tcr(fiscal_year_id)
-        bal = self._get_account_net_balances(fiscal_year_id)
+        require_year(self.db.conn, fiscal_year_id, company_id)
+        bilan = self.get_bilan(fiscal_year_id, company_id=company_id)
+        tcr = self.get_tcr(fiscal_year_id, company_id=company_id)
+        bal = self._get_account_net_balances(fiscal_year_id, company_id=company_id)
         treasury = self._sum_prefixes(bal, ("512", "517", "53"))
         entries_count = self.db.conn.execute(
-            "SELECT COUNT(*) AS cnt FROM entries WHERE fiscal_year_id = ?",
-            (fiscal_year_id,),
+            "SELECT COUNT(*) AS cnt FROM entries WHERE fiscal_year_id = ? AND company_id = ?",
+            (fiscal_year_id, company_id),
         ).fetchone()["cnt"]
 
         class_totals = []

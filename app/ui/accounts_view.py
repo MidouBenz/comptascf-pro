@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 from app.database import AccountingValidationError, Database
 from app.exporters import export_table_to_excel
 from app.i18n import is_rtl, tr
+from app.ui.context import accepted, export_file
 from app.ui.icons import svg_icon
 from app.ui.import_dialog import ExcelImportDialog
 
@@ -236,6 +236,7 @@ class AccountsView(QWidget):
         self.tabs.setCurrentIndex(0)
 
     def set_context(self, company_id: int, _fiscal_year_id: int, lang: str) -> None:
+        self._revision = object()
         self.company_id = company_id
         self.fiscal_year_id = _fiscal_year_id
         self.lang = lang
@@ -338,7 +339,7 @@ class AccountsView(QWidget):
 
     def _add_account(self) -> None:
         dlg = AccountDialog(self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 self.db.upsert_account(
                     self.company_id,
@@ -352,7 +353,7 @@ class AccountsView(QWidget):
                     1 if dlg.tiers_chk.isChecked() else 0,
                 )
                 self.refresh_accounts()
-            except Exception as exc:
+            except AccountingValidationError as exc:
                 QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _edit_account(self) -> None:
@@ -364,7 +365,7 @@ class AccountsView(QWidget):
         if not acc:
             return
         dlg = AccountDialog(self.lang, acc, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 self.db.upsert_account(
                     self.company_id,
@@ -378,7 +379,7 @@ class AccountsView(QWidget):
                     1 if dlg.tiers_chk.isChecked() else 0,
                 )
                 self.refresh_accounts()
-            except Exception as exc:
+            except AccountingValidationError as exc:
                 QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _delete_account(self) -> None:
@@ -390,24 +391,16 @@ class AccountsView(QWidget):
             self.db.delete_account(self.company_id, code)
             self.refresh_accounts()
         except AccountingValidationError as exc:
-            QMessageBox.warning(self, tr("error", self.lang), str(exc))
-
-    def _import_tiers_excel(self) -> None:
-        dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="tiers", lang=self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.refresh_tiers()
+            QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _seed_scf(self) -> None:
         added = self.db.seed_scf_accounts(self.company_id)
         self.refresh_accounts()
         QMessageBox.information(self, tr("info", self.lang), f"{added} SCF accounts added.")
 
-    def _export_accounts_excel(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "plan_comptable_scf.xlsx", "Excel (*.xlsx)")
-        if not path:
-            return
+    @export_file("plan_comptable_scf.xlsx", cached=False, company_only=True)
+    def _export_accounts_excel(self, path, comp) -> None:
         accs = self.db.get_accounts(self.company_id)
-        comp = self.db.get_company(self.company_id)
         cols = [
             tr("account_code", self.lang),
             tr("label_ar", self.lang),
@@ -429,11 +422,10 @@ class AccountsView(QWidget):
             rows,
             rtl=is_rtl(self.lang),
         )
-        QMessageBox.information(self, tr("success", self.lang), f"{tr('msg_exported', self.lang)} {path}")
 
     def _import_accounts_excel(self) -> None:
         dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="accounts", lang=self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             self.refresh_accounts()
 
     # --- Tiers ---
@@ -462,7 +454,7 @@ class AccountsView(QWidget):
 
     def _add_tiers(self) -> None:
         dlg = TiersDialog(self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 self.db.create_tiers(
                     self.company_id,
@@ -476,8 +468,8 @@ class AccountsView(QWidget):
                     dlg.acc_edit.text(),
                 )
                 self.refresh_tiers()
-            except Exception as exc:
-                QMessageBox.warning(self, tr("error", self.lang), str(exc))
+            except AccountingValidationError as exc:
+                QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _edit_tiers(self) -> None:
         row = self.tiers_table.currentRow()
@@ -489,10 +481,10 @@ class AccountsView(QWidget):
         if not t:
             return
         dlg = TiersDialog(self.lang, t, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             try:
                 self.db.update_tiers(
-                    tid,
+                    tid, company_id=self.company_id,
                     code=dlg.code_edit.text().strip().upper(),
                     name=dlg.name_edit.text().strip(),
                     tiers_type=dlg.type_combo.currentData(),
@@ -503,8 +495,8 @@ class AccountsView(QWidget):
                     address=dlg.addr_edit.text().strip(),
                 )
                 self.refresh_tiers()
-            except Exception as exc:
-                QMessageBox.warning(self, tr("error", self.lang), str(exc))
+            except AccountingValidationError as exc:
+                QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _delete_tiers(self) -> None:
         row = self.tiers_table.currentRow()
@@ -512,12 +504,12 @@ class AccountsView(QWidget):
             return
         tid = int(self.tiers_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         try:
-            self.db.delete_tiers(tid)
+            self.db.delete_tiers(tid, company_id=self.company_id)
             self.refresh_tiers()
         except AccountingValidationError as exc:
-            QMessageBox.warning(self, tr("error", self.lang), str(exc))
+            QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _import_tiers_excel(self) -> None:
         dlg = ExcelImportDialog(self.db, self.company_id, self.fiscal_year_id, mode="tiers", lang=self.lang, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if accepted(self, dlg):
             self.refresh_tiers()

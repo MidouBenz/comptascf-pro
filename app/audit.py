@@ -3,6 +3,8 @@
 import sqlite3
 from datetime import date
 
+from app.context import ContextError, identifier, snapshot
+
 
 # Explicit allowlist and JSON key order. Never serialize settings or arbitrary columns.
 _FIELDS = {
@@ -153,6 +155,34 @@ def authorize(action, table, column, database, source):
 
 
 def history(conn, company_id, *, fiscal_year_id=None, event_type=None, entity_id=None,
+            from_date="", to_date="", before=None, limit=50):
+    """Search one live or historically evidenced dossier, including deleted years."""
+    with snapshot(conn):
+        identifier(company_id)
+        if not conn.execute("""SELECT 1 FROM companies WHERE id=?
+                UNION ALL SELECT 1 FROM audit_log WHERE company_id=? LIMIT 1""",
+                (company_id, company_id)).fetchone():
+            raise ContextError()
+        if fiscal_year_id is not None:
+            identifier(fiscal_year_id)
+            # A never-recorded year is a valid empty history filter (Phase 1B.2).
+            if conn.execute("""SELECT 1 FROM fiscal_years WHERE id=? AND company_id<>?
+                    UNION ALL SELECT 1 FROM audit_log WHERE fiscal_year_id=? AND company_id<>? LIMIT 1""",
+                    (fiscal_year_id, company_id, fiscal_year_id, company_id)).fetchone():
+                raise ContextError()
+        if entity_id is not None:
+            identifier(entity_id)
+        if before is not None:
+            stamp, event_id = before
+            if not conn.execute("""SELECT 1 FROM audit_log WHERE company_id=? AND occurred_at=?
+                    AND event_id=? AND (? IS NULL OR fiscal_year_id=?)""",
+                    (company_id, stamp, identifier(event_id), fiscal_year_id, fiscal_year_id)).fetchone():
+                raise ContextError()
+        return _history(conn, company_id, fiscal_year_id=fiscal_year_id, event_type=event_type,
+                        entity_id=entity_id, from_date=from_date, to_date=to_date, before=before, limit=limit)
+
+
+def _history(conn, company_id, *, fiscal_year_id=None, event_type=None, entity_id=None,
             from_date="", to_date="", before=None, limit=50):
     """One company, newest UTC first. Pass the last (occurred_at, event_id) for older rows."""
     if type(limit) is not int or not 1 <= limit <= 200:

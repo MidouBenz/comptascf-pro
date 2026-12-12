@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from app.backup import BackupService
+from app.context import require_year
 from app.database import AccountingValidationError, _atomic_write, _valid_date
 from app.i18n import tr
 from app.money import MAX_CENTIMES, from_centimes
@@ -59,9 +60,7 @@ def next_period(end):
 
 
 def _period(db, company, source):
-    fy = db.get_fiscal_year(source)
-    if not fy or fy["company_id"] != company:
-        raise ClosingError("close_scope")
+    fy = require_year(db.conn, source, company)
     if fy["is_closed"] != 0 or db.conn.execute(
         "SELECT 1 FROM fiscal_closings WHERE source_id=?", (source,)
     ).fetchone():
@@ -154,10 +153,9 @@ def _revision(conn):
 
 
 def _plan(db, company, source, revision):
-    owner = db.get_company(company)
-    if not owner:
-        raise ClosingError("close_scope")
     fy, start, end = _period(db, company, source)
+    owner = db.get_company(company)
+    db._check_entry_owners(company, source)
     journal = db.conn.execute("""
         SELECT id FROM journals WHERE company_id=? AND code='AN' AND journal_type='opening'
     """, (company,)).fetchone()
