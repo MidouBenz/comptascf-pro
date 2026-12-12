@@ -23,6 +23,7 @@ from app.database import Database
 from app.i18n import LANGUAGES, is_rtl, tr
 from app.ui.accounts_view import AccountsView
 from app.ui.audit_view import AuditView
+from app.ui.backup_view import BackupView
 from app.ui.dashboard_view import DashboardView
 from app.ui.dossiers_view import DossiersView
 from app.ui.icons import svg_icon, svg_pixmap
@@ -107,6 +108,7 @@ class MainWindow(QMainWindow):
                 [
                     ("dashboard", "nav_dashboard", "F1", "dashboard"),
                     ("dossiers", "nav_dossiers", "", "dossiers"),
+                    ("backup", "bk_backup", "", "refresh"),
                 ],
             ),
             (
@@ -211,6 +213,7 @@ class MainWindow(QMainWindow):
         self.tcr_view = TcrView(self.db, self.engine)
         self.g50_view = G50View(self.db, self.engine)
         self.audit_view = AuditView(self.db)
+        self.backup_view = BackupView(self.db)
 
         self._views = {
             "dashboard": self.dashboard_view,
@@ -225,6 +228,7 @@ class MainWindow(QMainWindow):
             "tcr": self.tcr_view,
             "g50": self.g50_view,
             "audit": self.audit_view,
+            "backup": self.backup_view,
         }
         for w in [
             self.dashboard_view,
@@ -237,6 +241,7 @@ class MainWindow(QMainWindow):
             self.tcr_view,
             self.g50_view,
             self.audit_view,
+            self.backup_view,
         ]:
             self.stack.addWidget(w)
 
@@ -370,6 +375,7 @@ class MainWindow(QMainWindow):
             self.tcr_view,
             self.g50_view,
             self.audit_view,
+            self.backup_view,
         ]
         for v in unique_views:
             v.set_context(self.company_id, self.fiscal_year_id, self.lang)
@@ -415,3 +421,11 @@ class MainWindow(QMainWindow):
             self.accounts_view.refresh_tiers()
 
         self.stack.setCurrentWidget(widget)
+
+    def closeEvent(self, event):
+        if self.backup_view.busy:
+            self.status_bar.showMessage(tr("bk_progress", self.lang))
+            event.ignore()
+        else:
+            self.backup_view.timer.stop()
+            super().closeEvent(event)

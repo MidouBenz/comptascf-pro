@@ -37,3 +37,9 @@ build/
 *.spec
 .DS_Store
 Thumbs.db
+
+# Phase 1C external history, recovery records and standalone backup pairs
+*.maintenance/
+*.scf.bak.json
+*.scf-part*
+*.db-journal

@@ -1,0 +1,226 @@
+"""Standalone v4 snapshot pairs. No initialization or migration on verification."""
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import time
+from uuid import uuid4
+
+from app.maintenance import regular
+from app.migrate import _check_database, _connect
+from app.audit import audit_statements
+from app.integrity_guards import guard_statements
+from app.posting_guards import posting_statements
+from app.reversals import reversal_statements
+from app.schema import VERSION, SchemaError, inspect_schema
+
+
+def utc():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def sync_directory(directory):
+    if os.name != "nt":
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def temporary(directory):
+    fd, name = tempfile.mkstemp(dir=directory, suffix=".scf-part")
+    os.close(fd)
+    path = Path(name)
+    try:
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def publish(source, target):
+    # Atomic no-clobber. Windows rename fails if the destination exists.
+    if os.name == "nt":
+        os.rename(source, target)
+    else:
+        os.link(source, target)
+        source.unlink()
+
+
+def write_json(path, data, *, replace=True):
+    with temporary(path.parent) as part:
+        with part.open("w", encoding="utf8") as stream:
+            json.dump(data, stream, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        (os.replace if replace else publish)(part, path)
+        sync_directory(path.parent)
+
+
+def read_json(path):
+    if regular(path).st_size > 16384:
+        raise ValueError("Oversized metadata.")
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("Duplicate metadata keys.")
+        return dict(pairs)
+
+    try:
+        return json.loads(path.read_text(encoding="utf8"), object_pairs_hook=unique)
+    except RecursionError as exc:
+        raise ValueError("Invalid nested metadata.") from exc
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+
+def sidecars(path):
+    return [Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+
+
+def standalone(path):
+    regular(path)
+    for item in sidecars(path):
+        try:
+            item.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(f"SQLite sidecar present. Close all clients and review {item}.")
+
+
+def check_connection(conn):
+    conn.execute("BEGIN")
+    kind = inspect_schema(conn)
+    if kind == "empty":
+        raise SchemaError("Empty database.")
+    if kind != "current":
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        raise SchemaError(f"Legacy v{version}. Run python -m app.migrate on an isolated copy, "
+                          "then create a new v4 backup. See docs/phase1c/BACKUP_RESTORE.md.")
+    # Custom trigger bodies could run on the first write after reopening.
+    statements = (*guard_statements(), *posting_statements(), *audit_statements(version=VERSION),
+                  *reversal_statements())
+    expected = {sql.strip() for sql in statements if sql.strip().startswith("CREATE TRIGGER")}
+    actual = {row[0] for row in conn.execute("SELECT sql FROM sqlite_schema WHERE type='trigger'")}
+    if actual != expected:
+        raise SchemaError("Unrecognized database triggers.")
+    _check_database(conn)
+    if conn.execute("""
+        SELECT 1 FROM entry_reversals r LEFT JOIN audit_log a
+          ON a.entity_id=r.original_entry_id AND a.event_type='entry.reversed'
+         AND a.operation_id=r.operation_id AND a.occurred_at=r.created_at
+         AND json_extract(a.after_json,'$.reversal_entry_id')=r.reversal_entry_id
+        WHERE a.event_id IS NULL
+        UNION ALL
+        SELECT 1 FROM audit_log a LEFT JOIN entry_reversals r
+          ON r.original_entry_id=a.entity_id AND r.operation_id=a.operation_id
+        WHERE a.event_type='entry.reversed' AND r.original_entry_id IS NULL LIMIT 1
+    """).fetchone():
+        raise SchemaError("Missing reversal history.")
+
+
+def inspect_file(path):
+    standalone(path)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+        check_connection(conn)
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        size = conn.execute("PRAGMA page_size").fetchone()[0]
+    with path.open("rb") as stream:
+        if stream.read(20)[18:20] != b"\x01\x01" or pages * size != path.stat().st_size:
+            raise ValueError("Expected a complete standalone SQLite snapshot.")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    path: Path
+    created: str
+    kind: str
+    size: int
+    sha256: str
+    schema: int = VERSION
+
+    def metadata(self):
+        data = asdict(self)
+        del data["path"]
+        return data
+
+
+def manifest(path):
+    return path.with_suffix(path.suffix + ".json")
+
+
+def verify(path):
+    path = Path(path).absolute()
+    inspect_file(path)
+    data = read_json(manifest(path))
+    if (not isinstance(data, dict) or data.get("kind") not in ("manual", "automatic", "pre-restore")
+            or type(data.get("size")) is not int or type(data.get("schema")) is not int
+            or not isinstance(data.get("created"), str)):
+        raise ValueError("Invalid backup metadata.")
+    created = datetime.fromisoformat(data["created"])
+    if created.tzinfo != timezone.utc or created.isoformat(timespec="microseconds") != data["created"]:
+        raise ValueError("Invalid UTC timestamp.")
+    result = Snapshot(path, data["created"], data["kind"], path.stat().st_size, checksum(path))
+    if result.metadata() != data:
+        raise ValueError("Checksum or metadata mismatch.")
+    return result
+
+
+def create_snapshot(source, directory, kind):
+    """Read a pinned committed view, including WAL frames. Only modify a new file."""
+    target = directory / f"comptascf-{kind}-{uuid4().hex}.scf.bak"
+    with temporary(directory) as part:
+        with closing(_connect(source, "ro", 2)) as reader, closing(_connect(part, "rw")) as dest:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+            started = time.monotonic()
+
+            def progress(status, remaining, total):
+                if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and time.monotonic() - started > 3:
+                    raise sqlite3.OperationalError("Snapshot busy. Close other clients and retry.")
+
+            reader.backup(dest, pages=256, progress=progress, sleep=0.05)
+            dest.execute("PRAGMA journal_mode=DELETE")
+        inspect_file(part)
+        with part.open("r+b") as stream:
+            os.fsync(stream.fileno())
+        result = Snapshot(target, utc(), kind, part.stat().st_size, checksum(part))
+        # Publish the database last. A manifest alone is never a usable backup.
+        write_json(manifest(target), result.metadata(), replace=False)
+        try:
+            publish(part, target)
+        except BaseException:
+            manifest(target).unlink()
+            raise
+        sync_directory(directory)
+        if verify(target) != result:
+            raise ValueError("Published backup changed during verification.")
+        return result
+
+
+def check_copy(path, expected):
+    inspect_file(path)
+    if checksum(path) != expected.sha256:
+        raise ValueError("Staged or installed database differs from verified backup.")
+
+
+def stage(snapshot, candidate):
+    # The source here is a closed standalone snapshot, never the live database.
+    with snapshot.path.open("rb") as source, candidate.open("wb") as dest:
+        shutil.copyfileobj(source, dest)
+        dest.flush()
+        os.fsync(dest.fileno())
+    check_copy(candidate, snapshot)

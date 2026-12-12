@@ -16,7 +16,7 @@ def main() -> int:
     app.setApplicationName("ComptaSCF Pro")
     try:
         db = Database()
-    except SchemaError as exc:
+    except (SchemaError, OSError) as exc:
         QMessageBox.critical(None, "ComptaSCF Pro", str(exc))
         return 1
     try:
