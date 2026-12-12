@@ -337,6 +337,22 @@ class Database:
         is_tiers_required: int = 0,
         is_active: int = 1,
     ) -> None:
+        self._upsert_account(company_id, code, label_ar, label_fr, label_en, account_type, normal_side,
+                             parent_code, is_tiers_required, is_active)
+
+    def _upsert_account(
+        self,
+        company_id: int,
+        code: str,
+        label_ar: str,
+        label_fr: str,
+        label_en: str,
+        account_type: str = "detail",
+        normal_side: str = "D",
+        parent_code: str = "",
+        is_tiers_required: int = 0,
+        is_active: int = 1,
+    ) -> None:
         code = code.strip()
         if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
             raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
@@ -442,6 +458,20 @@ class Database:
 
     @_atomic_write
     def upsert_tiers(
+        self,
+        company_id: int,
+        code: str,
+        name: str,
+        tiers_type: str = "client",
+        nif: str = "",
+        rc: str = "",
+        phone: str = "",
+        address: str = "",
+        account_code: str = "411",
+    ) -> int:
+        return self._upsert_tiers(company_id, code, name, tiers_type, nif, rc, phone, address, account_code)
+
+    def _upsert_tiers(
         self,
         company_id: int,
         code: str,

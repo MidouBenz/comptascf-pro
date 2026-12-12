@@ -2,77 +2,20 @@
 
 from __future__ import annotations
 
-import datetime as dt
-from collections import defaultdict
+from collections import Counter
+from dataclasses import dataclass
+from hashlib import sha256
+from math import gcd
 from pathlib import Path
 from typing import Any
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from app.database import AccountingValidationError, Database
+from app.database import Database, prepare_entry_amounts
+from app.excel_rows import ExcelError, calendar_date, norm, read_rows, text
+from app.import_batches import Bindings, commit_batch, validate_batch
 from app.money import ZERO, exact_calculation, parse_amount_cell
-
-
-def _norm(text: object) -> str:
-    return str(text or "").strip().lower().replace("_", " ").replace("-", " ")
-
-
-def _as_str(val: object) -> str:
-    if val is None:
-        return ""
-    if isinstance(val, float) and val.is_integer():
-        return str(int(val))
-    return str(val).strip()
-
-
-def _as_date_str(val: object, fallback: str) -> str:
-    if val is None or val == "":
-        return fallback
-    if isinstance(val, (dt.datetime, dt.date)):
-        return val.strftime("%Y-%m-%d")
-    s = str(val).strip()
-    if len(s) >= 10 and s[4] in ("-", "/") and s[7] in ("-", "/"):
-        return s[:10].replace("/", "-")
-    return s
-
-
-def _read_sheet_rows(filepath: str | Path) -> tuple[list[str], list[list[object]]]:
-    wb = load_workbook(filepath, data_only=True, read_only=True)
-    try:
-        ws = wb.active
-        all_rows = list(ws.iter_rows(values_only=True))
-    finally:
-        wb.close()
-
-    # Find first non-empty row as header
-    header_idx = None
-    for idx, row in enumerate(all_rows):
-        if any(cell is not None and str(cell).strip() != "" for cell in row):
-            header_idx = idx
-            break
-    if header_idx is None:
-        return [], []
-
-    headers = [str(c or "").strip() for c in all_rows[header_idx]]
-    data_rows: list[list[object]] = []
-    for row in all_rows[header_idx + 1 :]:
-        if any(cell is not None and str(cell).strip() != "" for cell in row):
-            padded = list(row) + [None] * max(0, len(headers) - len(row))
-            data_rows.append(padded[: len(headers)])
-    return headers, data_rows
-
-
-def _map_columns(headers: list[str], aliases: dict[str, set[str]]) -> dict[str, int]:
-    mapping: dict[str, int] = {}
-    for col_idx, h in enumerate(headers):
-        nh = _norm(h)
-        for field, candidates in aliases.items():
-            if field in mapping:
-                continue
-            if nh in candidates or any(c == nh for c in candidates):
-                mapping[field] = col_idx
-    return mapping
 
 
 def _write_template(filepath: str | Path, sheet_name: str, headers: list[str], sample_rows: list[list[object]]) -> Path:
@@ -121,69 +64,40 @@ def generate_accounts_template(filepath: str | Path) -> Path:
     return _write_template(filepath, "Plan_Comptable", headers, samples)
 
 
-def parse_accounts_excel(filepath: str | Path) -> tuple[list[dict[str, Any]], list[str]]:
-    headers, raw_rows = _read_sheet_rows(filepath)
-    col = _map_columns(headers, ACCOUNT_ALIASES)
-    if "code" not in col:
-        return [], ["Missing required column: code / رقم الحساب / N° Compte"]
+def _choice(value, choices, default, field, row):
+    if not text(value):
+        return default
+    for key, aliases in choices.items():
+        if norm(value) in aliases:
+            return key
+    raise ExcelError("excel_invalid", f"{field} = {value}", row)
 
-    parsed: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for idx, row in enumerate(raw_rows, start=2):
-        code = _as_str(row[col["code"]])
-        if not code:
-            continue
-        if not code[0].isdigit() or int(code[0]) not in range(1, 8):
-            errors.append(f"Row {idx}: invalid SCF account code '{code}' (must start with 1-7).")
-            continue
 
-        ar = _as_str(row[col["label_ar"]]) if "label_ar" in col else ""
-        fr = _as_str(row[col["label_fr"]]) if "label_fr" in col else ""
-        en = _as_str(row[col["label_en"]]) if "label_en" in col else ""
+def _accounts(source):
+    rows = []
+    for n, data in read_rows(source, ACCOUNT_ALIASES, ["code"]):
+        code = text(data["code"])
+        if not code or not code[0].isdecimal() or not 1 <= int(code[0]) <= 7:
+            raise ExcelError("excel_invalid", f"code = {code}", n)
+        ar, fr, en = (text(data.get("label_" + lang)) for lang in ("ar", "fr", "en"))
         if not (ar or fr or en):
-            errors.append(f"Row {idx}: account '{code}' has no label.")
-            continue
-        ar = ar or fr or en
-        fr = fr or ar or en
-        en = en or fr or ar
-
-        raw_type = _norm(row[col["account_type"]]) if "account_type" in col else "detail"
-        acc_type = "summary" if raw_type in ("summary", "تجميعي", "collectif", "regroupement") else "detail"
-
-        raw_side = _norm(row[col["normal_side"]]) if "normal_side" in col else ""
-        if raw_side in ("c", "credit", "crédit", "crediteur", "créditeur", "دائن"):
-            side = "C"
-        elif raw_side in ("d", "debit", "débit", "debiteur", "débiteur", "مدين"):
-            side = "D"
-        else:
-            side = "C" if code[0] in ("1", "7") or code.startswith(("28", "29", "39", "40", "42", "43", "44", "49")) else "D"
-
-        parent = _as_str(row[col["parent_code"]]) if "parent_code" in col else ""
-        raw_tiers = _norm(row[col["is_tiers_required"]]) if "is_tiers_required" in col else "0"
-        tiers_req = 1 if raw_tiers in ("1", "true", "yes", "oui", "نعم") else 0
-
-        parsed.append({
-            "code": code,
-            "label_ar": ar,
-            "label_fr": fr,
-            "label_en": en,
-            "account_type": acc_type,
-            "normal_side": side,
-            "parent_code": parent,
-            "is_tiers_required": tiers_req,
-        })
-    return parsed, errors
-
-
-def import_accounts_from_excel(db: Database, company_id: int, filepath: str | Path) -> tuple[int, list[str]]:
-    parsed, errors = parse_accounts_excel(filepath)
-    if errors:
-        return 0, errors
-    count = 0
-    for item in parsed:
-        db.upsert_account(company_id, **item)
-        count += 1
-    return count, []
+            raise ExcelError("excel_missing", "label_ar / label_fr / label_en", n)
+        kind = _choice(data.get("account_type"), {
+            "summary": ("summary", "تجميعي", "collectif", "regroupement"),
+            "detail": ("detail", "détail", "تفصيلي"),
+        }, "detail", "account_type", n)
+        credit = code[0] in ("1", "7") or code.startswith(("28", "29", "39", "40", "42", "43", "44", "49"))
+        side = _choice(data.get("normal_side"), {
+            "C": ("c", "credit", "crédit", "crediteur", "créditeur", "دائن"),
+            "D": ("d", "debit", "débit", "debiteur", "débiteur", "مدين"),
+        }, "C" if credit else "D", "normal_side", n)
+        tiers = _choice(data.get("is_tiers_required"), {
+            1: ("1", "true", "yes", "oui", "نعم"), 0: ("0", "false", "no", "non", "لا"),
+        }, 0, "is_tiers_required", n)
+        rows.append((n, dict(code=code, label_ar=ar or fr or en, label_fr=fr or ar or en,
+                             label_en=en or fr or ar, account_type=kind, normal_side=side,
+                             parent_code=text(data.get("parent_code")), is_tiers_required=tiers)))
+    return rows
 
 
 # ==============================================================================
@@ -210,63 +124,29 @@ def generate_tiers_template(filepath: str | Path) -> Path:
     return _write_template(filepath, "Tiers", headers, samples)
 
 
-def parse_tiers_excel(filepath: str | Path) -> tuple[list[dict[str, Any]], list[str]]:
-    headers, raw_rows = _read_sheet_rows(filepath)
-    col = _map_columns(headers, TIERS_ALIASES)
-    if "code" not in col or "name" not in col:
-        return [], ["Missing required columns: code, name"]
-
-    parsed: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for idx, row in enumerate(raw_rows, start=2):
-        code = _as_str(row[col["code"]]).upper()
-        name = _as_str(row[col["name"]])
-        if not code or not name:
-            errors.append(f"Row {idx}: code and name are required.")
-            continue
-        raw_type = _norm(row[col["tiers_type"]]) if "tiers_type" in col else "client"
-        if raw_type in ("supplier", "fournisseur", "مورد"):
-            t_type = "supplier"
-            def_acc = "401"
-        elif raw_type in ("employee", "salarie", "salarié", "أجير"):
-            t_type = "employee"
-            def_acc = "421"
-        elif raw_type in ("other", "autre", "آخر"):
-            t_type = "other"
-            def_acc = "467"
-        else:
-            t_type = "client"
-            def_acc = "411"
-
-        acc_code = (_as_str(row[col["account_code"]]) if "account_code" in col else "") or def_acc
-        parsed.append({
-            "code": code,
-            "name": name,
-            "tiers_type": t_type,
-            "account_code": acc_code,
-            "nif": _as_str(row[col["nif"]]) if "nif" in col else "",
-            "rc": _as_str(row[col["rc"]]) if "rc" in col else "",
-            "phone": _as_str(row[col["phone"]]) if "phone" in col else "",
-            "address": _as_str(row[col["address"]]) if "address" in col else "",
-        })
-    return parsed, errors
-
-
-def import_tiers_from_excel(db: Database, company_id: int, filepath: str | Path) -> tuple[int, list[str]]:
-    parsed, errors = parse_tiers_excel(filepath)
-    if errors:
-        return 0, errors
-    count = 0
-    for item in parsed:
-        db.upsert_tiers(company_id, **item)
-        count += 1
-    return count, []
+def _tiers(source):
+    rows = []
+    for n, data in read_rows(source, TIERS_ALIASES, ["code", "name", "account_code"]):
+        item = {field: text(data.get(field)) for field in TIERS_ALIASES}
+        item["code"] = item["code"].upper()
+        for field in ("code", "name", "account_code"):
+            if not item[field]:
+                raise ExcelError("excel_missing", field, n)
+        item["tiers_type"] = _choice(item["tiers_type"], {
+            "client": ("client", "customer", "زبون", "عميل"),
+            "supplier": ("supplier", "fournisseur", "مورد"),
+            "employee": ("employee", "salarie", "salarié", "أجير"),
+            "other": ("other", "autre", "آخر"),
+        }, "client", "tiers_type", n)
+        rows.append((n, item))
+    return rows
 
 
 # ==============================================================================
 # 3. JOURNAL ENTRIES & OPENING BALANCES (AN / ECRITURES)
 # ==============================================================================
 ENTRY_ALIASES: dict[str, set[str]] = {
+    "voucher_id": {"voucher id", "id pièce", "معرف القيد"},
     "journal_code": {"journal code", "journal", "code journal", "اليومية", "رمز اليومية"},
     "entry_date": {"entry date", "date", "التاريخ"},
     "reference": {"reference", "référence", "ref", "piece", "pièce", "المرجع", "المرجع / الفاتورة"},
@@ -280,7 +160,7 @@ ENTRY_ALIASES: dict[str, set[str]] = {
 
 
 def generate_entries_template(filepath: str | Path) -> Path:
-    headers = ["journal_code", "entry_date", "reference", "description", "account_code", "tiers_code", "label", "debit", "credit"]
+    headers = ["journal_code", "entry_date", "reference", "description", "account_code", "tiers_code", "label", "debit", "credit", "voucher_id"]
     samples = [
         ["AC", "2026-04-10", "FT-SONELGAZ-04", "Facture Electricité SONELGAZ", "607", "", "Consommation électricité", 20000.00, 0.00],
         ["AC", "2026-04-10", "FT-SONELGAZ-04", "Facture Electricité SONELGAZ", "44566", "", "TVA déductible 19%", 3800.00, 0.00],
@@ -290,66 +170,138 @@ def generate_entries_template(filepath: str | Path) -> Path:
 
 
 @exact_calculation()
-def parse_entries_excel(
-    filepath: str | Path,
-    default_journal: str = "OD",
-    default_date: str = "2026-01-01",
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Parse Excel rows into grouped voucher dicts ready for preview or saving."""
-    headers, raw_rows = _read_sheet_rows(filepath)
-    col = _map_columns(headers, ENTRY_ALIASES)
-    if "account_code" not in col or ("debit" not in col and "credit" not in col):
-        return [], ["Missing required columns: account_code, debit, credit"]
-
-    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
-    order: list[tuple[str, str, str]] = []
-    errors: list[str] = []
-
-    for idx, row in enumerate(raw_rows, start=2):
-        acc = _as_str(row[col["account_code"]])
-        if not acc:
-            continue
-        try:
-            debit = parse_amount_cell(row[col["debit"]]) if "debit" in col else ZERO
-            credit = parse_amount_cell(row[col["credit"]]) if "credit" in col else ZERO
-        except ValueError:
-            errors.append(f"Row {idx}: invalid numeric value in debit/credit.")
-            continue
-        if debit == 0 and credit == 0:
-            continue
-
-        j_code = (_as_str(row[col["journal_code"]]) if "journal_code" in col else "").upper() or default_journal
-        e_date = _as_date_str(row[col["entry_date"]] if "entry_date" in col else None, default_date)
-        ref = _as_str(row[col["reference"]]) if "reference" in col else "IMP-001"
-        desc = _as_str(row[col["description"]]) if "description" in col else f"Import {ref}"
-        tiers_code = (_as_str(row[col["tiers_code"]]) if "tiers_code" in col else "").upper()
-        lbl = (_as_str(row[col["label"]]) if "label" in col else "") or desc
-
-        key = (j_code, e_date, ref)
+def _entries(source, default_journal, default_date):
+    groups = {}
+    explicit = {}
+    last_key = None
+    for n, data in read_rows(source, ENTRY_ALIASES, ["account_code", "debit", "credit"]):
+        code = text(data["account_code"])
+        journal = (text(data.get("journal_code")) or text(default_journal)).upper()
+        if not code or not journal:
+            raise ExcelError("excel_missing", "account_code" if not code else "journal_code", n)
+        raw_date = data.get("entry_date")
+        day = calendar_date(raw_date if text(raw_date) else default_date, n)
+        ref = text(data.get("reference", "IMP-001"))
+        desc = text(data.get("description", f"Import {ref}"))
+        voucher_id = text(data.get("voucher_id"))
+        header = (journal, day, ref)
+        if explicit.setdefault(header, bool(voucher_id)) != bool(voucher_id):
+            raise ExcelError("excel_group", ref, n)
+        key = (voucher_id,) if voucher_id else header
         if key not in groups:
-            groups[key] = {
-                "journal_code": j_code,
-                "entry_date": e_date,
-                "reference": ref,
-                "description": desc,
-                "lines": [],
-                "total_debit": ZERO,
-                "total_credit": ZERO,
-            }
-            order.append(key)
+            groups[key] = (n, dict(journal_code=journal, entry_date=day, reference=ref,
+                                   description=desc, voucher_id=voucher_id,
+                                   lines=[], total_debit=ZERO, total_credit=ZERO))
+        _, voucher = groups[key]
+        if voucher["lines"]:
+            original = (voucher["journal_code"], voucher["entry_date"], voucher["reference"])
+            if (original != header or voucher["description"] != desc or
+                    (not voucher_id and (last_key != key or voucher["total_debit"] == voucher["total_credit"]))):
+                raise ExcelError("excel_group", voucher_id or ref, n)
+        last_key = key
+        try:
+            debit, credit = (parse_amount_cell(data[field]) for field in ("debit", "credit"))
+        except ValueError as exc:
+            raise ExcelError("excel_amount", str(exc), n) from exc
+        if bool(debit) == bool(credit):
+            raise ExcelError("excel_side", row=n)
+        voucher["lines"].append(dict(row=n, account_code=code, tiers_code=text(data.get("tiers_code")).upper(),
+                                     label=text(data.get("label")) or desc, debit=debit, credit=credit))
+        voucher["total_debit"] += debit
+        voucher["total_credit"] += credit
 
-        g = groups[key]
-        g["lines"].append({
-            "account_code": acc,
-            "tiers_code": tiers_code,
-            "label": lbl,
-            "debit": debit,
-            "credit": credit,
-        })
-        g["total_debit"] += debit
-        g["total_credit"] += credit
+    for n, voucher in groups.values():
+        if voucher["total_debit"] != voucher["total_credit"]:
+            raise ExcelError("excel_balance", f"{voucher['reference']} ({voucher['total_debit']} / "
+                             f"{voucher['total_credit']})", n)
+        lines = voucher["lines"]
+        try:
+            prepare_entry_amounts(lines)
+        except ValueError as exc:
+            raise ExcelError("excel_amount", str(exc), n) from exc
+        # Only infer ambiguous boundaries when the workbook supplies no voucher ID.
+        if not voucher["voucher_id"]:
+            counts = Counter((line["account_code"], line["tiers_code"], line["label"],
+                              line["debit"], line["credit"]) for line in lines)
+            debits = {line["debit"] for line in lines if line["debit"]}
+            credits = {line["credit"] for line in lines if line["credit"]}
+            if gcd(*counts.values()) > 1 or (len(lines) > 2 and debits & credits):
+                raise ExcelError("excel_group", voucher["reference"], n)
+    return list(groups.values())
 
-    return [groups[k] for k in order], errors
+
+def _parse(filepath, parser, *args):
+    try:
+        return [item for _, item in parser(Path(filepath).read_bytes(), *args)], []
+    except (OSError, ValueError) as exc:
+        return [], [str(exc)]
+
+
+def parse_accounts_excel(filepath: str | Path):
+    return _parse(filepath, _accounts)
+
+
+def parse_tiers_excel(filepath: str | Path):
+    return _parse(filepath, _tiers)
+
+
+def parse_entries_excel(filepath: str | Path, default_journal: str = "OD", default_date: str = ""):
+    return _parse(filepath, _entries, default_journal, default_date)
+
+
+@dataclass(frozen=True)
+class ImportPreview:
+    mode: str
+    company_id: int
+    fiscal_year_id: int | None
+    status: str
+    file_sha256: str
+    rows: list[tuple[int, dict[str, Any]]]
+    context: Bindings
+
+
+def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_journal="OD",
+                   default_date="", status="validated"):
+    """Hash and parse a single snapshot. Bind mutable scope and resolved records for confirmation."""
+    if db.conn.in_transaction:
+        raise ExcelError("excel_pending")
+    source = Path(filepath).read_bytes()
+    if mode == "entries":
+        year = db.get_fiscal_year(fiscal_year_id)
+        if not year or year["company_id"] != company_id:
+            raise ExcelError("excel_scope")
+        rows = _entries(source, default_journal, default_date or year["start_date"])
+    else:
+        rows = {"accounts": _accounts, "tiers": _tiers}[mode](source)
+    digest = sha256(source).hexdigest()
+    with db.conn:
+        db.conn.execute("BEGIN")
+        context = validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows)
+        if mode == "entries" and year != context.year:
+            raise ExcelError("excel_changed")
+    return ImportPreview(mode, company_id, fiscal_year_id, status, digest, rows, context)
+
+
+def import_excel(db, mode, company_id, filepath, fiscal_year_id=None, default_journal="OD",
+                 default_date="", status="validated", *, confirmed=None, lang="en"):
+    try:
+        plan = preview_import(db, mode, company_id, filepath, fiscal_year_id, default_journal, default_date, status)
+        if confirmed is not None and confirmed != plan:
+            raise ExcelError("excel_changed")
+        commit_batch(db, plan)
+        return len(plan.rows), []
+    except ExcelError as exc:
+        return 0, [exc.message(lang)]
+    except Exception as exc:
+        return 0, [ExcelError("excel_failed", str(exc)).message(lang)]
+
+
+def import_accounts_from_excel(db: Database, company_id: int, filepath: str | Path) -> tuple[int, list[str]]:
+    return import_excel(db, "accounts", company_id, filepath)
+
+
+def import_tiers_from_excel(db: Database, company_id: int, filepath: str | Path) -> tuple[int, list[str]]:
+    return import_excel(db, "tiers", company_id, filepath)
 
 
 def import_entries_from_excel(
@@ -361,67 +313,4 @@ def import_entries_from_excel(
     default_date: str = "",
     status: str = "validated",
 ) -> tuple[int, list[str]]:
-    fy = db.get_fiscal_year(fiscal_year_id)
-    if not fy:
-        return 0, ["Invalid fiscal year."]
-    eff_date = default_date or fy["start_date"]
-    vouchers, parse_errors = parse_entries_excel(filepath, default_journal=default_journal, default_date=eff_date)
-    if parse_errors:
-        return 0, parse_errors
-    if not vouchers:
-        return 0, ["No valid entry lines found in Excel file."]
-
-    journals_by_code = {j["code"].upper(): j["id"] for j in db.get_journals(company_id)}
-    tiers_by_code = {t["code"].upper(): t["id"] for t in db.get_tiers(company_id)}
-
-    # Pre-validate all groups before committing so batch is atomic-safe
-    prepared: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for idx, v in enumerate(vouchers, start=1):
-        j_id = journals_by_code.get(v["journal_code"])
-        if not j_id:
-            errors.append(f"Voucher #{idx} ({v['reference']}): unknown journal '{v['journal_code']}'.")
-            continue
-        if v["total_debit"] != v["total_credit"]:
-            errors.append(
-                f"Voucher #{idx} ({v['reference']}): unbalanced (D={v['total_debit']:.2f}, C={v['total_credit']:.2f})."
-            )
-            continue
-        lines_payload = []
-        for ln in v["lines"]:
-            t_id = tiers_by_code.get(ln["tiers_code"]) if ln["tiers_code"] else None
-            lines_payload.append({
-                "account_code": ln["account_code"],
-                "tiers_id": t_id,
-                "label": ln["label"],
-                "debit": ln["debit"],
-                "credit": ln["credit"],
-            })
-        prepared.append({
-            "journal_id": j_id,
-            "entry_date": v["entry_date"],
-            "reference": v["reference"],
-            "description": v["description"],
-            "lines": lines_payload,
-        })
-
-    if errors:
-        return 0, errors
-
-    saved = 0
-    try:
-        for p in prepared:
-            db.save_entry(
-                company_id=company_id,
-                fiscal_year_id=fiscal_year_id,
-                journal_id=p["journal_id"],
-                entry_date=p["entry_date"],
-                reference=p["reference"],
-                description=p["description"],
-                lines=p["lines"],
-                status=status,
-            )
-            saved += 1
-    except AccountingValidationError as exc:
-        return saved, [str(exc)]
-    return saved, []
+    return import_excel(db, "entries", company_id, filepath, fiscal_year_id, default_journal, default_date, status)

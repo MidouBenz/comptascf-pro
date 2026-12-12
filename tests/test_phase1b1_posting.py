@@ -352,11 +352,13 @@ def test_excel_post_uses_same_lock_and_draft_can_still_be_edited(books, tmp_path
     db, args = books
     path = tmp_path / "synthetic.xlsx"
     workbook = Workbook()
-    workbook.active.append(["account_code", "debit", "credit"])
+    workbook.active.append(["account_code", "debit", "credit", "reference"])
     workbook.active.append(["530", "0.30", None])
     workbook.active.append(["700", None, "0.30"])
-    workbook.save(path)
     for status in ("draft", "validated"):
+        # Distinct vouchers exercise both lifecycles without replaying a committed batch.
+        workbook.active["D2"] = workbook.active["D3"] = f"TEST-{status}"
+        workbook.save(path)
         assert import_entries_from_excel(db, 1, 1, path, status=status) == (1, [])
         entry, = db.get_entries(1, status=status)
         assert entry["total_debit"] == Decimal("0.30")
