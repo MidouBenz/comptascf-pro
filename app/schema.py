@@ -1,10 +1,11 @@
-"""Recognize the approved unversioned schema and the exact-centime schema."""
+"""Recognize the legacy, integer-centime and immutable-entry schemas."""
 
 from pathlib import Path
 
 from app.integrity_guards import guard_statements
+from app.posting_guards import posting_statements
 
-VERSION = 1
+VERSION = 2
 MONEY_FIELDS = {"entries": ("total_debit", "total_credit"), "entry_lines": ("debit", "credit")}
 # This file contains only table and index definitions. Execute each in the caller's transaction.
 DDL = {
@@ -29,7 +30,7 @@ def legacy_definition(table):
 
 def inspect_schema(conn, *, allow_missing_guards=False):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (0, VERSION):
+    if version not in (0, 1, VERSION):
         raise SchemaError(f"Unsupported database schema version {version}.")
     objects = dict(conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL"))
     if version == 0 and not objects:
@@ -42,20 +43,25 @@ def inspect_schema(conn, *, allow_missing_guards=False):
             missing_guard = True
             continue
         expected[name] = sql
+    if version == VERSION:
+        for sql in posting_statements():
+            expected[sql.split()[2]] = sql
+    elif any(name.lower().startswith("phase1b1_") for name in objects):
+        raise SchemaError(f"Inconsistent schema version {version}: unexpected v2 triggers.")
     for name, definition in expected.items():
         # Compare the complete constraints, references and guard bodies with the approved DDL.
         if objects.get(name, "").split() != definition.split():
             raise SchemaError(f"Inconsistent schema version {version}: missing or altered {name}.")
     if missing_guard:
         return "missing_guards"
-    return "legacy" if version == 0 else "current"
+    return {0: "legacy", 1: "v1", VERSION: "current"}[version]
 
 
 def _startup_schema(conn):
     kind = inspect_schema(conn, allow_missing_guards=True)
-    if kind == "legacy":
+    if kind in ("legacy", "v1"):
         raise SchemaError("Migration required. Close the application and run "
-                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1a3/MIGRATION.md).')
+                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1b1/POSTING.md).')
     return kind
 
 
@@ -69,6 +75,8 @@ def initialize(conn):
         conn.execute("BEGIN IMMEDIATE")
         if _startup_schema(conn) == "empty":
             for sql in DDL.values():
+                conn.execute(sql)
+            for sql in posting_statements():
                 conn.execute(sql)
             conn.execute(f"PRAGMA user_version = {VERSION}")
         for sql in guard_statements():

@@ -173,6 +173,9 @@ class JournalsEntryView(QWidget):
         self.ref_edit = QLineEdit()
         self.desc_lbl = QLabel()
         self.desc_edit = QLineEdit()
+        self.readonly_notice = QLabel()
+        ed_lay.addWidget(self.readonly_notice)
+        self.readonly_notice.hide()
         self.entry_no_lbl = QLabel("—")
         self.entry_no_lbl.setStyleSheet("font-weight: 700; color: #1D4ED8;")
 
@@ -194,6 +197,7 @@ class JournalsEntryView(QWidget):
         self.lines_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.lines_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.lines_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self._line_edit_triggers = self.lines_table.editTriggers()
         self.lines_table.itemChanged.connect(self._on_line_cell_changed)
         ed_lay.addWidget(self.lines_table, 1)
 
@@ -289,6 +293,7 @@ class JournalsEntryView(QWidget):
 
     def retranslate(self) -> None:
         self.title_lbl.setText(tr("nav_entries", self.lang))
+        self.readonly_notice.setText(tr("err_validated_readonly", self.lang))
         self.tabs.setTabText(0, tr("nav_entries", self.lang))
         self.tabs.setTabText(1, tr("nav_journals", self.lang))
         self.reg_lbl.setText(tr("entries_list", self.lang))
@@ -376,6 +381,7 @@ class JournalsEntryView(QWidget):
         search = self.filter_search.text()
         entries = self.db.get_entries(self.fiscal_year_id, journal_id=j_id, search=search)
         self.entries_table.blockSignals(True)
+        self.entries_table.clearSelection()
         self.entries_table.setRowCount(len(entries))
         for r, e in enumerate(entries):
             st = tr("validated", self.lang) if e["status"] == "validated" else tr("draft", self.lang)
@@ -395,6 +401,8 @@ class JournalsEntryView(QWidget):
                 if c == 5:
                     it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.entries_table.setItem(r, c, it)
+            if e["id"] == self.editing_entry_id:
+                self.entries_table.selectRow(r)
         self.entries_table.blockSignals(False)
 
     def _make_account_combo(self, selected_code: str = "") -> QComboBox:
@@ -546,9 +554,34 @@ class JournalsEntryView(QWidget):
         self._suppress_totals = False
         self._update_totals_display()
 
-    def _new_entry(self) -> None:
+    def _set_read_only(self, locked: bool) -> None:
+        # Keep the grid scrollable and allow selection and copying of posted text.
+        self.ref_edit.setReadOnly(locked)
+        self.desc_edit.setReadOnly(locked)
+        self.date_edit.setReadOnly(locked)
+        self.lines_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers if locked else self._line_edit_triggers
+        )
+        for row in range(self.lines_table.rowCount()):
+            for col in (0, 1):
+                self.lines_table.cellWidget(row, col).setEnabled(not locked)
+        for widget in (self.journal_combo, self.add_line_btn, self.rem_line_btn,
+                       self.auto_bal_btn, self.save_draft_btn, self.save_post_btn):
+            widget.setEnabled(not locked)
+        existing = self.editing_entry_id is not None
+        self.dup_btn.setEnabled(existing)
+        self.del_entry_btn.setEnabled(existing and not locked)
+        self.val_btn.setEnabled(existing and not locked)
+        self.readonly_notice.setVisible(locked)
+
+    def _begin_new_entry(self) -> None:
         self.editing_entry_id = None
+        self.entries_table.clearSelection()
         self.entry_no_lbl.setText(tr("new_entry", self.lang))
+        self._set_read_only(False)
+
+    def _new_entry(self) -> None:
+        self._begin_new_entry()
         fy = self.db.get_fiscal_year(self.fiscal_year_id) if self.fiscal_year_id else None
         today = QDate.currentDate()
         if fy:
@@ -565,10 +598,9 @@ class JournalsEntryView(QWidget):
 
     def _on_entry_selected(self) -> None:
         row = self.entries_table.currentRow()
-        if row < 0:
-            return
-        eid = int(self.entries_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
-        self._load_entry(eid)
+        if row >= 0 and self.entries_table.item(row, 0).isSelected():
+            eid = int(self.entries_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+            self._load_entry(eid)
 
     def _load_entry(self, entry_id: int) -> None:
         entry = self.db.get_entry(entry_id)
@@ -591,6 +623,8 @@ class JournalsEntryView(QWidget):
                 debit=ln["debit"],
                 credit=ln["credit"],
             )
+
+        self._set_read_only(entry["status"] == "validated")
 
     def _collect_lines(self) -> list[dict]:
         lines = []
@@ -636,37 +670,40 @@ class JournalsEntryView(QWidget):
             self._load_entry(eid)
             QMessageBox.information(self, tr("success", self.lang), tr("msg_saved", self.lang))
         except (AccountingValidationError, MoneyError) as exc:
-            key = str(exc)
-            if key.startswith("err_account_invalid:"):
-                bad_code = key.split(":", 1)[1]
-                msg = f"{tr('err_account_invalid', self.lang)} ({bad_code})"
-            else:
-                msg = tr(key, self.lang)
-            QMessageBox.warning(self, tr("error", self.lang), msg)
+            self._show_entry_error(exc)
+
+    def _show_entry_error(self, exc: ValueError) -> None:
+        key = str(exc)
+        if key.startswith("err_account_invalid:"):
+            msg = f"{tr('err_account_invalid', self.lang)} ({key.split(':', 1)[1]})"
+        else:
+            msg = tr(key, self.lang)
+        QMessageBox.warning(self, tr("error", self.lang), msg)
+        if key == "err_validated_readonly" and self.editing_entry_id is not None:
+            self.refresh_entries_list()
+            self._load_entry(self.editing_entry_id)
 
     def _duplicate_selected(self) -> None:
         if not self.editing_entry_id:
             return
-        self.editing_entry_id = None
-        self.entry_no_lbl.setText(tr("new_entry", self.lang))
+        self._begin_new_entry()
         self.ref_edit.setText(self.ref_edit.text() + "-COPY")
 
     def _validate_selected(self) -> None:
-        row = self.entries_table.currentRow()
-        if row < 0:
+        eid = self.editing_entry_id
+        if eid is None:
             return
-        eid = int(self.entries_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         try:
             self.db.validate_entry(eid)
             self.refresh_entries_list()
+            self._load_entry(eid)
         except AccountingValidationError as exc:
-            QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
+            self._show_entry_error(exc)
 
     def _delete_selected(self) -> None:
-        row = self.entries_table.currentRow()
-        if row < 0:
+        eid = self.editing_entry_id
+        if eid is None:
             return
-        eid = int(self.entries_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
         ans = QMessageBox.question(self, tr("confirm", self.lang), tr("delete", self.lang) + "?")
         if ans != QMessageBox.StandardButton.Yes:
             return
@@ -675,7 +712,7 @@ class JournalsEntryView(QWidget):
             self.refresh_entries_list()
             self._new_entry()
         except AccountingValidationError as exc:
-            QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
+            self._show_entry_error(exc)
 
     def _export_register_excel(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, tr("export_excel", self.lang), "journal_entries.xlsx", "Excel (*.xlsx)")

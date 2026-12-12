@@ -1,4 +1,4 @@
-"""Explicit, transactional migration from Phase 1A.2 REAL DZD to INTEGER centimes."""
+"""Explicit, transactional migration of monetary storage and posting protections."""
 
 import argparse
 from contextlib import closing
@@ -9,6 +9,7 @@ import tempfile
 
 from app.integrity_guards import guard_rules, guard_statements
 from app.money import MAX_CENTIMES, MoneyError, from_centimes, to_centimes
+from app.posting_guards import posting_statements
 from app.schema import DDL, MONEY_FIELDS, VERSION, SchemaError, inspect_schema
 
 
@@ -80,7 +81,7 @@ def _reconcile(conn, *, legacy):
                                  f"line totals ({debit_sum}, {credit_sum}); reconcile this entry.")
 
 
-def _preflight(conn):
+def _preflight(conn, *, legacy):
     _check_database(conn)
     for name, op, table, condition in guard_rules():
         if op == "INSERT":
@@ -100,11 +101,11 @@ def _preflight(conn):
     if duplicate:
         raise MigrationError(f"Entry {duplicate[0]}, lines {duplicate[1]} and {duplicate[2]} "
                              f"share line number {duplicate[3]}.")
-    _reconcile(conn, legacy=True)
+    _reconcile(conn, legacy=legacy)
 
 
-def _backup(path):
-    fd, name = tempfile.mkstemp(prefix=path.name + ".pre-v1-", suffix=".bak", dir=path.parent)
+def _backup(path, source_kind, target_version):
+    fd, name = tempfile.mkstemp(prefix=f"{path.name}.pre-v{target_version}-", suffix=".bak", dir=path.parent)
     os.close(fd)
     dest = Path(name)
     try:
@@ -115,8 +116,8 @@ def _backup(path):
             backup.execute("PRAGMA journal_mode=DELETE")
         with closing(_connect(dest, "ro")) as verified:
             _check_database(verified)
-            if inspect_schema(verified) != "legacy":
-                raise MigrationError("Backup does not contain the approved legacy schema.")
+            if inspect_schema(verified) != source_kind:
+                raise MigrationError("Backup schema differs from the source.")
         return dest
     except BaseException:
         dest.unlink(missing_ok=True)
@@ -187,8 +188,10 @@ def _rebuild(conn, indexes):
         conn.execute(sql)
 
 
-def migrate(database, *, timeout=5):
+def migrate(database, *, timeout=5, target_version=VERSION):
     """Migrate an existing isolated copy. Return its backup path, or None if current."""
+    if target_version not in (1, VERSION):
+        raise MigrationError(f"Unsupported migration target {target_version}.")
     path = Path(database).resolve(strict=True)
     backup = None
     try:
@@ -197,18 +200,26 @@ def migrate(database, *, timeout=5):
             conn.execute("PRAGMA synchronous=FULL")
             conn.execute("BEGIN IMMEDIATE")
             kind = inspect_schema(conn)
-            if kind == "current":
+            source = conn.execute("PRAGMA user_version").fetchone()[0]
+            if kind == "empty" or source > target_version:
+                raise MigrationError(f"Cannot migrate {kind} schema to v{target_version}.")
+            if source == target_version:
                 return None
-            if kind != "legacy":
-                raise MigrationError("Expected an existing Phase 1A.2 database.")
-            _preflight(conn)
-            indexes = _indexes_and_dependencies(conn)
-            backup = _backup(path)
-            _rebuild(conn, indexes)
-            conn.execute(f"PRAGMA user_version={VERSION}")
-            inspect_schema(conn)
-            _check_database(conn)
-            _reconcile(conn, legacy=False)
+            _preflight(conn, legacy=(source == 0))
+            indexes = _indexes_and_dependencies(conn) if source == 0 else []
+            backup = _backup(path, kind, target_version)
+            if source == 0:
+                _rebuild(conn, indexes)
+                conn.execute("PRAGMA user_version=1")
+                inspect_schema(conn)
+                _check_database(conn)
+                _reconcile(conn, legacy=False)
+            if target_version == 2:
+                for sql in posting_statements():
+                    conn.execute(sql)
+                conn.execute("PRAGMA user_version=2")
+                inspect_schema(conn)
+                _check_database(conn)
         return backup
     except (sqlite3.Error, OSError, SchemaError, MigrationError) as exc:
         detail = f" Verified backup: {backup}." if backup else ""
@@ -218,13 +229,14 @@ def migrate(database, *, timeout=5):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path, help="Path to the isolated database copy to migrate")
+    parser.add_argument("--target-version", type=int, choices=(1, VERSION), default=VERSION)
     args = parser.parse_args(argv)
     try:
-        backup = migrate(args.database)
+        backup = migrate(args.database, target_version=args.target_version)
     except (MigrationError, OSError) as exc:
         parser.exit(1, f"{exc}\n")
-    print(f"Migrated to schema v{VERSION}. Verified backup: {backup}" if backup else
-          f"Already at schema v{VERSION}.")
+    print(f"Migrated to schema v{args.target_version}. Verified backup: {backup}" if backup else
+          f"Already at schema v{args.target_version}.")
 
 
 if __name__ == "__main__":
