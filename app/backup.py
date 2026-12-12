@@ -7,9 +7,9 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from app.maintenance import check_startup, control_dir, lock, regular
+from app.maintenance import check_startup, control_dir, lock, regular, reject_candidate
 from app.migrate import _connect
-from app.schema import VERSION, SchemaError
+from app.schema import CANDIDATE, VERSION, SchemaError
 from app.snapshots import (Snapshot, check_connection, check_copy, create_snapshot,
                            manifest, read_json, sidecars, stage, standalone,
                            sync_directory, temporary, utc, verify, write_json)
@@ -104,6 +104,9 @@ class BackupService:
         with self._operation("restore", selected.path, self.path) as failure:
             if verify(self._separate(selected.path)) != selected:
                 raise ValueError("Backup changed since confirmation. Verify it again.")
+            reject_candidate(self.root)
+            if selected.schema == CANDIDATE:
+                raise SchemaError("Candidate recovery is quarantined. Installation is blocked.")
             if selected.schema != VERSION:
                 raise SchemaError(f"Legacy v{selected.schema}. Migrate an isolated copy and create a new backup.")
             if close:
@@ -111,6 +114,8 @@ class BackupService:
             with lock(self.root / "users.lock"):
                 # No application handle may survive into the exchange.
                 with closing(_connect(self.path, "rw", 2)) as guard:
+                    if guard.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+                        raise SchemaError("Restore requires a v7 destination.")
                     before = self._pre_restore(guard)
                     failure["recovery"] = str(before.path)
                     self._install(selected, before, guard)
@@ -220,6 +225,7 @@ class BackupService:
 
     def run_daily(self):
         with self._operation("automatic", self.path, self.preferences) as failure:
+            reject_candidate(self.root)
             settings = self.settings()
             if not settings["enabled"]:
                 return None
