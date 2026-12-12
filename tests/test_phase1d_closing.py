@@ -36,6 +36,9 @@ def amounts(db, year):
 
 def test_mixed_auxiliary_balances_two_rollovers(isolated_env):
     db, engine, cid, year, journals = isolated_env
+    # Exercise mixed NULL and named balances on a configurable optional account.
+    with db.conn:
+        db.conn.execute("UPDATE accounts SET is_tiers_required=0 WHERE code='411'")
     a, b, c, d = [db.create_tiers(cid, code, code, kind, account_code=account)
                   for code, kind, account in (("A", "client", "411"), ("B", "client", "411"),
                                               ("C", "supplier", "401"), ("D", "supplier", "401"))]
@@ -404,7 +407,7 @@ def test_v4_backup_migration_and_reversal_preserved(legacy, tmp_path):
     retained = migrate.migrate(legacy)
     assert snapshot(retained) == before
     after = snapshot(legacy)
-    assert after[0] == 6 and {k: after[2][k] for k in before[2]} == before[2]
+    assert after[0] == 7 and {k: after[2][k] for k in before[2]} == before[2]
     assert migrate.migrate(legacy) is None and snapshot(legacy) == after
     with pytest.raises(SchemaError, match="Legacy v4"):
         service.restore_backup(saved, confirmed=True)

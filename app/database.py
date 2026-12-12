@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from app.audit import authorize
+from app.i18n import tr
 from app.maintenance import database_session
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
+from app.party_guards import missing_party
 from app.reversals import valid_reason
 from app.schema import initialize
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
@@ -19,6 +21,16 @@ from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
 
 class AccountingValidationError(ValueError):
     """Raised when an accounting rule or constraint is violated."""
+
+
+class LinePartyError(AccountingValidationError):
+    def __init__(self, key, line, code):
+        self.key, self.line, self.code = key, line, code
+        prefix = "err_invalid_posting: " if key == "err_party_owner" else ""
+        super().__init__(prefix + self.message("en"))
+
+    def message(self, lang):
+        return tr("party_line", lang).format(line=self.line, code=self.code, error=tr(self.key, lang))
 
 
 def prepare_entry_amounts(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -334,7 +346,7 @@ class Database:
         account_type: str = "detail",
         normal_side: str = "D",
         parent_code: str = "",
-        is_tiers_required: int = 0,
+        is_tiers_required: int | None = None,
         is_active: int = 1,
     ) -> None:
         self._upsert_account(company_id, code, label_ar, label_fr, label_en, account_type, normal_side,
@@ -350,13 +362,18 @@ class Database:
         account_type: str = "detail",
         normal_side: str = "D",
         parent_code: str = "",
-        is_tiers_required: int = 0,
+        is_tiers_required: int | None = None,
         is_active: int = 1,
     ) -> None:
         code = code.strip()
         if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
             raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
         class_num = int(code[0])
+        if is_tiers_required is None:
+            old = self.get_account(company_id, code)
+            is_tiers_required = old["is_tiers_required"] if old else 0
+        if is_tiers_required not in (0, 1):
+            raise AccountingValidationError("err_party_flag")
         if account_type not in ("detail", "summary") or normal_side not in ("D", "C"):
             raise AccountingValidationError("Invalid account type or normal side.")
         if account_type == "summary" and self.conn.execute(
@@ -602,17 +619,28 @@ class Database:
             raise AccountingValidationError("Invalid journal.")
         return fy, journal
 
-    def _check_line_owners(self, company_id: int, lines: list[dict[str, Any]]) -> None:
-        accounts = {a["code"] for a in self.get_accounts(company_id, only_detail=True)}
+    def _check_line_owners(
+        self, company_id: int, lines: list[dict[str, Any]], *, historical_inverse: bool = False
+    ) -> None:
+        accounts = {a["code"]: a for a in self.get_accounts(company_id, only_detail=True)}
         for line in lines:
             code = line["account_code"]
             if code not in accounts:
                 raise AccountingValidationError(f"err_account_invalid:{code}")
-            tiers_id = line.get("tiers_id")
-            if tiers_id is not None and not self.conn.execute(
-                "SELECT 1 FROM tiers WHERE id=? AND company_id=?", (tiers_id, company_id)
-            ).fetchone():
-                raise AccountingValidationError("err_invalid_posting")
+            party = line.get("tiers_id")
+            if missing_party(accounts[code], party) and not historical_inverse:
+                raise LinePartyError("err_party_required", line["line_no"], code)
+            if party is not None and (
+                type(party) is not int or not -(1 << 63) <= party < (1 << 63)
+                or not self.conn.execute("SELECT 1 FROM tiers WHERE id=? AND company_id=?",
+                                         (party, company_id)).fetchone()
+            ):
+                raise LinePartyError("err_party_owner", line["line_no"], code)
+
+    def _missing_parties(self, entry_id: int) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM missing_required_parties WHERE entry_id=? LIMIT 1", (entry_id,)
+        ).fetchone() is not None
 
     @_atomic_write
     def save_entry(
@@ -686,6 +714,11 @@ class Database:
                 raise AccountingValidationError("err_validated_readonly")
             if existing["company_id"] != company_id or existing["fiscal_year_id"] != fiscal_year_id:
                 raise AccountingValidationError("Entry belongs to another company or fiscal year.")
+            # The header guard also rejects an incomplete draft. Remove its old
+            # lines only after validating the entire replacement, in this transaction.
+            repair = self._missing_parties(entry_id)
+            if repair:
+                self.conn.execute("DELETE FROM entry_lines WHERE entry_id=?", (entry_id,))
             self.conn.execute(
                 """
                 UPDATE entries SET
@@ -704,7 +737,8 @@ class Database:
                     entry_id,
                 ),
             )
-            self.conn.execute("DELETE FROM entry_lines WHERE entry_id = ?", (entry_id,))
+            if not repair:
+                self.conn.execute("DELETE FROM entry_lines WHERE entry_id = ?", (entry_id,))
 
         for ln in clean_lines:
             self.conn.execute(
@@ -817,7 +851,12 @@ class Database:
         context = self._entry_context(
             entry["company_id"], entry["fiscal_year_id"], entry["journal_id"], entry["entry_date"]
         )
-        self._check_line_owners(entry["company_id"], entry["lines"])
+        # A validated entry reaches this check only as a reversal source.
+        # The only exempt draft is its transaction-authorized inverse.
+        historical = entry["status"] == "validated" or self.conn.execute(
+            "SELECT 1 FROM pending_party_reversal WHERE reversal_id=?", (entry["id"],)
+        ).fetchone() is not None
+        self._check_line_owners(entry["company_id"], entry["lines"], historical_inverse=historical)
         prepared, total = prepare_entry_amounts(entry["lines"])
         if len(prepared) != len(entry["lines"]):
             raise AccountingValidationError("err_invalid_posting")
@@ -876,6 +915,15 @@ class Database:
         if cursor.rowcount != 1:
             raise AccountingValidationError("err_invalid_posting")
         reversal_id = cursor.lastrowid
+        operation = self.conn.execute("SELECT operation_id FROM audit_meta WHERE id=1").fetchone()[0]
+        historical = self._missing_parties(original_entry_id)
+        if historical:
+            self._pending_reversal = (original_entry_id, reversal_id, reason, operation)
+            try:
+                self.conn.execute("INSERT INTO pending_party_reversal VALUES(?,?,?)",
+                                  (original_entry_id, reversal_id, operation))
+            finally:
+                self._pending_reversal = None
         cursor = self.conn.execute("""
             INSERT INTO entry_lines(entry_id,line_no,account_code,tiers_id,label,debit_centimes,credit_centimes)
             SELECT ?,line_no,account_code,tiers_id,label,credit_centimes,debit_centimes
@@ -885,7 +933,6 @@ class Database:
             raise AccountingValidationError("err_invalid_posting")
         self._post_draft(reversal_id)
 
-        operation = self.conn.execute("SELECT operation_id FROM audit_meta WHERE id=1").fetchone()[0]
         self._pending_reversal = (original_entry_id, reversal_id, reason, operation)
         try:
             cursor = self.conn.execute("""
@@ -897,6 +944,10 @@ class Database:
         if cursor.rowcount != 1 or not self.conn.execute("""
             SELECT 1 FROM audit_log WHERE event_type='entry.reversed' AND entity_id=? AND operation_id=?
         """, (original_entry_id, operation)).fetchone():
+            raise AccountingValidationError("err_reversal_invalid")
+        if historical and self.conn.execute(
+            "DELETE FROM pending_party_reversal WHERE reversal_id=?", (reversal_id,)
+        ).rowcount != 1:
             raise AccountingValidationError("err_reversal_invalid")
         return reversal_id
 

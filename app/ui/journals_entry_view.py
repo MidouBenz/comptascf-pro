@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.database import AccountingValidationError, Database
+from app.database import AccountingValidationError, Database, LinePartyError
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, journal_name, tr
 from app.money import ZERO, MoneyError, exact_calculation, parse_amount_cell
@@ -121,6 +121,7 @@ class JournalsEntryView(QWidget):
         self.editing_entry_id: int | None = None
         self._accounts_cache: list[dict] = []
         self._tiers_cache: list[dict] = []
+        self._required_accounts: set[str] = set()
         self._journals_cache: list[dict] = []
         self._suppress_totals = False
         self._build_ui()
@@ -334,6 +335,7 @@ class JournalsEntryView(QWidget):
         if not self.company_id:
             return
         self._accounts_cache = self.db.get_accounts(self.company_id, only_detail=True)
+        self._required_accounts = {a["code"] for a in self._accounts_cache if a["is_tiers_required"]}
         self._tiers_cache = self.db.get_tiers(self.company_id)
         self._journals_cache = self.db.get_journals(self.company_id)
 
@@ -460,7 +462,8 @@ class JournalsEntryView(QWidget):
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         combo.addItem("", "")
         for a in self._accounts_cache:
-            combo.addItem(f"{a['code']} — {account_label(a, self.lang)}", a["code"])
+            hint = f" * {tr('tiers_required', self.lang)}" if a["is_tiers_required"] else ""
+            combo.addItem(f"{a['code']} — {account_label(a, self.lang)}{hint}", a["code"])
         completer = QCompleter(combo.model(), combo)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -484,6 +487,13 @@ class JournalsEntryView(QWidget):
                 combo.setCurrentIndex(idx)
         return combo
 
+    @staticmethod
+    def _account_code(combo):
+        # Editable combos retain the previous index while a new code is typed.
+        if combo.currentText() == combo.itemText(combo.currentIndex()):
+            return combo.currentData() or ""
+        return combo.currentText().strip().split("—")[0].strip().split(" ")[0]
+
     def _append_line(
         self,
         account_code: str = "",
@@ -495,8 +505,19 @@ class JournalsEntryView(QWidget):
         self._suppress_totals = True
         r = self.lines_table.rowCount()
         self.lines_table.insertRow(r)
-        self.lines_table.setCellWidget(r, 0, self._make_account_combo(account_code))
-        self.lines_table.setCellWidget(r, 1, self._make_tiers_combo(tiers_id))
+        account = self._make_account_combo(account_code)
+        party = self._make_tiers_combo(tiers_id)
+        self.lines_table.setCellWidget(r, 0, account)
+        self.lines_table.setCellWidget(r, 1, party)
+
+        def indicate_requirement():
+            code = self._account_code(account)
+            required = code in self._required_accounts
+            party.setItemText(0, "* " + tr("tiers_required", self.lang) if required else "—")
+            party.setToolTip(tr("err_party_required", self.lang) if required else "")
+
+        account.currentTextChanged.connect(indicate_requirement)
+        indicate_requirement()
         self.lines_table.setItem(r, 2, QTableWidgetItem(label))
         # Keep invalid input visible so editing cannot silently round it.
         def amount_text(value: Decimal) -> str:
@@ -725,11 +746,7 @@ class JournalsEntryView(QWidget):
         for r in range(self.lines_table.rowCount()):
             acc_combo: QComboBox = self.lines_table.cellWidget(r, 0)
             tiers_combo: QComboBox = self.lines_table.cellWidget(r, 1)
-            code = acc_combo.currentData()
-            if not code:
-                # Try parsing typed text before '—'
-                txt = acc_combo.currentText().strip()
-                code = txt.split("—")[0].strip().split(" ")[0].strip()
+            code = self._account_code(acc_combo)
             t_id = tiers_combo.currentData() if tiers_combo else None
             lbl = self.lines_table.item(r, 2).text() if self.lines_table.item(r, 2) else ""
             d_val = parse_amount_cell(self.lines_table.item(r, 3).text() if self.lines_table.item(r, 3) else "")
@@ -763,12 +780,14 @@ class JournalsEntryView(QWidget):
             self.refresh_entries_list()
             self._load_entry(eid)
             QMessageBox.information(self, tr("success", self.lang), tr("msg_saved", self.lang))
-        except (AccountingValidationError, MoneyError) as exc:
+        except (AccountingValidationError, MoneyError, sqlite3.Error) as exc:
             self._show_entry_error(exc)
 
     def _show_entry_error(self, exc: Exception) -> None:
         key = str(exc)
-        if key.startswith("err_account_invalid:"):
+        if isinstance(exc, LinePartyError):
+            msg = exc.message(self.lang)
+        elif key.startswith("err_account_invalid:"):
             msg = f"{tr('err_account_invalid', self.lang)} ({key.split(':', 1)[1]})"
         else:
             msg = tr(key, self.lang)
@@ -791,7 +810,7 @@ class JournalsEntryView(QWidget):
             self.db.validate_entry(eid)
             self.refresh_entries_list()
             self._load_entry(eid)
-        except AccountingValidationError as exc:
+        except (AccountingValidationError, sqlite3.Error) as exc:
             self._show_entry_error(exc)
 
     def _delete_selected(self) -> None:
@@ -805,7 +824,7 @@ class JournalsEntryView(QWidget):
             self.db.delete_entry(eid)
             self.refresh_entries_list()
             self._new_entry()
-        except AccountingValidationError as exc:
+        except (AccountingValidationError, sqlite3.Error) as exc:
             self._show_entry_error(exc)
 
     def _export_register_excel(self) -> None:

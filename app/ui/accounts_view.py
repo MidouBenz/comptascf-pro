@@ -353,7 +353,7 @@ class AccountsView(QWidget):
                 )
                 self.refresh_accounts()
             except Exception as exc:
-                QMessageBox.warning(self, tr("error", self.lang), str(exc))
+                QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _edit_account(self) -> None:
         row = self.acc_table.currentRow()
@@ -379,7 +379,7 @@ class AccountsView(QWidget):
                 )
                 self.refresh_accounts()
             except Exception as exc:
-                QMessageBox.warning(self, tr("error", self.lang), str(exc))
+                QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))
 
     def _delete_account(self) -> None:
         row = self.acc_table.currentRow()

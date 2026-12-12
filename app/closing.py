@@ -8,6 +8,7 @@ from app.backup import BackupService
 from app.database import AccountingValidationError, _atomic_write, _valid_date
 from app.i18n import tr
 from app.money import MAX_CENTIMES, from_centimes
+from app.party_guards import missing_party
 from app.schema import VERSION
 from app.snapshots import verify
 
@@ -130,6 +131,9 @@ def _balances(db, company, fy, records):
 
     balances = [(code, party, value) for (code, party), value in net.items() if value]
     balances.sort(key=lambda row: (row[0], row[1] is not None, row[1]))
+    unresolved = [code for code, party, _ in balances if missing_party(accounts[code], party)]
+    if unresolved:
+        raise ClosingError("close_missing_party", ", ".join(unresolved))
     if result:
         code, side = ("120", "C") if result > 0 else ("129", "D")
         mapping = accounts.get(code)

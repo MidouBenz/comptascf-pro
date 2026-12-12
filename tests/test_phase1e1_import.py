@@ -129,7 +129,7 @@ def test_master_rollback_and_legitimate_upsert(isolated_env, tmp_path, mode):
                            (rows[0][0],)).fetchone()[0] == "New name"
     assert [tuple(r) for r in db.conn.execute("""SELECT b.fiscal_year_id,count(a.event_id)
         FROM import_batches b JOIN audit_log a USING(operation_id) GROUP BY b.operation_id""")] == [(None, 3)] * 2
-    assert snapshots.verify(db.create_backup(tmp_path).path).schema == 6
+    assert snapshots.verify(db.create_backup(tmp_path).path).schema == 7
 
 
 def test_reopen_copies_metadata_line_order_and_mixed_batch(isolated_env, tmp_path):
@@ -292,7 +292,7 @@ def test_hash_matches_bytes_parsed_and_draft_deletion(isolated_env, tmp_path, mo
     db.delete_entry(1)
     path.write_bytes(data)
     reject(load(db, company, year, path), "duplicate file")
-    assert snapshots.verify(db.create_backup(tmp_path).path).schema == 6
+    assert snapshots.verify(db.create_backup(tmp_path).path).schema == 7
 
 
 @pytest.mark.parametrize("field,value,error", [
@@ -419,7 +419,7 @@ def test_rollover_and_restore(isolated_env, tmp_path):
     assert load(db, company, year, path) == (1, [])
     dest = engine.close_fiscal_year(company, year)
     saved = db.create_backup(tmp_path)
-    assert saved.schema == 6 and snapshots.verify(saved.path) == saved
+    assert saved.schema == 7 and snapshots.verify(saved.path) == saved
     before = snapshot(db.db_path)
     reject(load(db, company, dest, path), tr("err_duplicate_opening", "en"))
     reject(load(db, company, year, path), "closed")
@@ -452,11 +452,11 @@ def test_v6_migrate_or_rollback_without_backfill(legacy, version, monkeypatch, t
         patch.setattr(migrate, "import_statements", fault)
         with pytest.raises(migrate.MigrationError, match="v6 fault"):
             migrate.migrate(legacy)
-    retained, = tmp_path.glob("*.pre-v6-*.bak")
+    retained, = tmp_path.glob("*.pre-v7-*.bak")
     assert snapshot(retained) == snapshot(legacy) == before
     assert snapshot(migrate.migrate(legacy)) == before
     after = snapshot(legacy)
-    assert after[0] == 6 and after[2]["import_batches"] == after[2]["import_vouchers"] == []
+    assert after[0] == 7 and after[2]["import_batches"] == after[2]["import_vouchers"] == []
     if version:
         assert all(after[2][table] == data for table, data in before[2].items())
     assert migrate.migrate(legacy) is None and snapshot(legacy) == after

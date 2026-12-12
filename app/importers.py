@@ -93,7 +93,7 @@ def _accounts(source):
         }, "C" if credit else "D", "normal_side", n)
         tiers = _choice(data.get("is_tiers_required"), {
             1: ("1", "true", "yes", "oui", "نعم"), 0: ("0", "false", "no", "non", "لا"),
-        }, 0, "is_tiers_required", n)
+        }, None, "is_tiers_required", n)
         rows.append((n, dict(code=code, label_ar=ar or fr or en, label_fr=fr or ar or en,
                              label_en=en or fr or ar, account_type=kind, normal_side=side,
                              parent_code=text(data.get("parent_code")), is_tiers_required=tiers)))
@@ -276,6 +276,12 @@ def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_
     digest = sha256(source).hexdigest()
     with db.conn:
         db.conn.execute("BEGIN")
+        if mode == "accounts":
+            # A missing column or blank cell must never clear an existing requirement.
+            flags = {a["code"]: a["is_tiers_required"] for a in db.get_accounts(company_id)}
+            for _, item in rows:
+                if item["is_tiers_required"] is None:
+                    item["is_tiers_required"] = flags.get(item["code"], 0)
         context = validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows)
         if mode == "entries" and year != context.year:
             raise ExcelError("excel_changed")

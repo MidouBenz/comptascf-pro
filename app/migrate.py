@@ -13,6 +13,7 @@ from app.import_history import import_statements
 from app.integrity_guards import guard_rules, guard_statements
 from app.maintenance import database_session
 from app.money import MAX_CENTIMES, MoneyError, from_centimes, to_centimes
+from app.party_guards import party_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
 from app.schema import DDL, MONEY_FIELDS, VERSION, SchemaError, inspect_schema
@@ -221,7 +222,7 @@ def _install_v4(conn):
 
 def migrate(database, *, timeout=5, target_version=VERSION):
     """Migrate an existing isolated copy. Return its backup path, or None if current."""
-    if target_version not in (1, 2, 3, 4, 5, VERSION):
+    if target_version not in (1, 2, 3, 4, 5, 6, VERSION):
         raise MigrationError(f"Unsupported migration target {target_version}.")
     path = Path(database).resolve(strict=True)
     backup = None
@@ -273,6 +274,12 @@ def migrate(database, *, timeout=5, target_version=VERSION):
                 conn.execute("PRAGMA user_version=6")
                 inspect_schema(conn)
                 _check_database(conn)
+            if source < 7 <= target_version:
+                for sql in party_statements():
+                    conn.execute(sql)
+                conn.execute("PRAGMA user_version=7")
+                inspect_schema(conn)
+                _check_database(conn)
         return backup
     except (sqlite3.Error, OSError, SchemaError, MigrationError) as exc:
         detail = f" Verified backup: {backup}." if backup else ""
@@ -282,7 +289,7 @@ def migrate(database, *, timeout=5, target_version=VERSION):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path, help="Path to the isolated database copy to migrate")
-    parser.add_argument("--target-version", type=int, choices=(1, 2, 3, 4, 5, VERSION), default=VERSION)
+    parser.add_argument("--target-version", type=int, choices=(1, 2, 3, 4, 5, 6, VERSION), default=VERSION)
     args = parser.parse_args(argv)
     try:
         backup = migrate(args.database, target_version=args.target_version)

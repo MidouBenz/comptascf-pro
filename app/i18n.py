@@ -164,9 +164,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Check the backup pair, folder permissions, free space and open clients.",
     },
     "bk_legacy": {
-        "ar": "قم بترحيل نسخة معزولة فقط وأنشئ نسخة احتياطية جديدة بالإصدار السادس.",
-        "fr": "Migrez uniquement une copie isolée et créez une sauvegarde v6.",
-        "en": "Migrate only an isolated copy and create a new v6 backup.",
+        "ar": "قم بترحيل نسخة معزولة فقط وأنشئ نسخة احتياطية جديدة بالإصدار السابع.",
+        "fr": "Migrez uniquement une copie isolée et créez une sauvegarde v7.",
+        "en": "Migrate only an isolated copy and create a new v7 backup.",
     },
     "bk_saved": {
         "ar": "حُفظت إعدادات النسخ الاحتياطي.",
@@ -467,6 +467,36 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "normal_side": {"ar": "الطبيعة", "fr": "Sens normal", "en": "Normal Side"},
     "debit_side": {"ar": "مدين", "fr": "Débiteur", "en": "Debit"},
     "credit_side": {"ar": "دائن", "fr": "Créditeur", "en": "Credit"},
+    "party_line": {
+        "ar": "السطر {line} · الحساب {code} · {error}",
+        "fr": "Ligne {line} · Compte {code} · {error}",
+        "en": "Line {line} · Account {code} · {error}",
+    },
+    "err_party_required": {
+        "ar": "هذا الحساب يتطلب اختيار متعامل.",
+        "fr": "Tiers obligatoire. Sélectionnez un tiers pour ce compte.",
+        "en": "A third party is required. Select one for this account.",
+    },
+    "err_party_owner": {
+        "ar": "اختر متعاملاً صالحاً من هذه المؤسسة.",
+        "fr": "Sélectionnez un tiers valide de ce dossier.",
+        "en": "Select a valid third party from this company.",
+    },
+    "err_party_flag": {
+        "ar": "يجب أن تكون قيمة إلزامية المتعامل 0 أو 1.",
+        "fr": "L’indicateur de tiers obligatoire doit valoir 0 ou 1.",
+        "en": "Set the third-party requirement to 0 or 1.",
+    },
+    "err_party_configuration": {
+        "ar": "لا يمكن تغيير إلزامية المتعامل. راجع القيود التي تستخدم هذا الحساب.",
+        "fr": "Modification du tiers obligatoire impossible. Vérifiez les écritures de ce compte.",
+        "en": "Cannot change the third-party requirement. Review entries using this account.",
+    },
+    "close_missing_party": {
+        "ar": "تعذّر الإقفال. راجع الأرصدة دون متعامل إلزامي في الحسابات {detail}.",
+        "fr": "Clôture bloquée. Vérifiez les soldes sans tiers obligatoire des comptes {detail}.",
+        "en": "Closing blocked. Review balances missing a required third party on accounts {detail}.",
+    },
     "tiers_required": {"ar": "يتطلب متعامل", "fr": "Auxiliaire requis", "en": "Requires Third Party"},
     "all_classes": {"ar": "كل الأصناف (1-7)", "fr": "Toutes les classes (1-7)", "en": "All Classes (1-7)"},
     # Tiers

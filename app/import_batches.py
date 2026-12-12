@@ -5,10 +5,11 @@ from hashlib import sha256
 import json
 from unicodedata import normalize
 
-from app.database import _atomic_write
+from app.database import LinePartyError, _atomic_write
 from app.excel_rows import ExcelError
 from app.import_history import consistent_history
 from app.money import to_centimes
+from app.party_guards import missing_party
 
 
 @dataclass(frozen=True)
@@ -68,8 +69,11 @@ def _entries(db, company, year, rows, digest, accounts):
             code = line["tiers_code"]
             party = tiers.get(code)
             if code and not party:
-                raise ExcelError("excel_tiers", code, line["row"])
-            lines.append({**line, "tiers_id": party["id"] if code else None})
+                raise ExcelError("excel_tiers", f"{code} / {line['account_code']}", line["row"])
+            party_id = party["id"] if code else None
+            if missing_party(account, party_id):
+                raise ExcelError("err_party_required", line["account_code"], line["row"])
+            lines.append({**line, "tiers_id": party_id})
         identity = fingerprint(v)
         if identity in seen or db.conn.execute("""SELECT 1 FROM import_vouchers
                 WHERE company_id=? AND fiscal_year_id=? AND fingerprint=?""", (*scope, identity)).fetchone():
@@ -116,11 +120,15 @@ def _masters(db, mode, company, rows, accounts):
             path.add(parent)
             parent = parents[parent]
         if old:
-            usage = db.conn.execute("""
-                SELECT max(y.is_closed=1 OR c.opening_id IS NOT NULL) FROM entry_lines l
+            usage, missing = db.conn.execute("""
+                SELECT max(y.is_closed=1 OR c.opening_id IS NOT NULL), max(l.tiers_id IS NULL)
+                FROM entry_lines l
                 JOIN entries e ON e.id=l.entry_id JOIN fiscal_years y ON y.id=e.fiscal_year_id
                 LEFT JOIN fiscal_closings c ON c.opening_id=e.id
-                WHERE e.company_id=? AND l.account_code=?""", (company, code)).fetchone()[0]
+                WHERE e.company_id=? AND l.account_code=?""", (company, code)).fetchone()
+            if (item["is_tiers_required"] != old["is_tiers_required"] and usage is not None
+                    and (usage or missing or not item["is_tiers_required"])):
+                raise ExcelError("err_party_configuration", code, n)
             if usage is not None and item["account_type"] == "summary":
                 raise ExcelError("err_account_invalid", code, n)
             if usage and (old["class_num"] != int(code[0]) or old["is_active"] != 1
@@ -169,6 +177,8 @@ def commit_batch(db, plan):
                 entry = db._save_entry(plan.company_id, year, journal, item["entry_date"],
                                        item["reference"], item["description"], lines, plan.status)
                 vouchers.append((operation, plan.company_id, year, entry, identity))
+        except LinePartyError as exc:
+            raise ExcelError(exc.key, exc.code, item["lines"][exc.line - 1]["row"]) from exc
         except Exception as exc:
             raise ExcelError("excel_failed", str(exc), n) from exc
     saved = db.conn.execute("""INSERT INTO import_batches

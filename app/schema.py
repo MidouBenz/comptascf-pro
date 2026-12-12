@@ -6,10 +6,11 @@ from app.audit import audit_statements, install_audit
 from app.closing_guards import closing_statements
 from app.import_history import import_statements
 from app.integrity_guards import guard_statements
+from app.party_guards import party_statements
 from app.posting_guards import posting_statements
 from app.reversals import reversal_statements
 
-VERSION = 6
+VERSION = 7
 MONEY_FIELDS = {"entries": ("total_debit", "total_credit"), "entry_lines": ("debit", "credit")}
 # This file contains only table and index definitions. Execute each in the caller's transaction.
 DDL = {
@@ -34,7 +35,7 @@ def legacy_definition(table):
 
 def inspect_schema(conn, *, allow_missing_guards=False):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (0, 1, 2, 3, 4, 5, VERSION):
+    if version not in (0, 1, 2, 3, 4, 5, 6, VERSION):
         raise SchemaError(f"Unsupported database schema version {version}.")
     objects = dict(conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL"))
     if version == 0 and not objects:
@@ -74,24 +75,35 @@ def inspect_schema(conn, *, allow_missing_guards=False):
     elif any(name.lower().startswith(("phase1e1_", "idx_import_")) or
              name.lower() in ("import_batches", "import_vouchers") for name in objects):
         raise SchemaError(f"Inconsistent schema version {version}: unexpected import objects.")
+    if version >= 7:
+        for sql in party_statements():
+            expected[sql.split()[2]] = sql
+    elif any(name.lower().startswith("phase1e3_") or
+             name.lower() in ("pending_party_reversal", "missing_required_parties") for name in objects):
+        raise SchemaError(f"Inconsistent schema version {version}: unexpected third-party objects.")
     for name, definition in expected.items():
         # Compare the complete constraints, references and guard bodies with the approved DDL.
         if objects.get(name, "").split() != definition.split():
             raise SchemaError(f"Inconsistent schema version {version}: missing or altered {name}.")
+    if version >= 7:
+        if conn.execute("SELECT 1 FROM pending_party_reversal").fetchone():
+            raise SchemaError("Unfinished third-party reversal.")
+        if conn.execute("SELECT 1 FROM accounts WHERE is_tiers_required NOT IN (0,1)").fetchone():
+            raise SchemaError("Invalid is_tiers_required flag. Review the isolated copy.")
     if version >= 3 and not conn.execute(
         "SELECT 1 FROM audit_meta WHERE id=1 AND writing=0 AND operation_id IS NULL"
     ).fetchone():
         raise SchemaError("Missing or inconsistent audit metadata.")
     if missing_guard:
         return "missing_guards"
-    return {0: "legacy", 1: "v1", 2: "v2", 3: "v3", 4: "v4", 5: "v5", VERSION: "current"}[version]
+    return {0: "legacy", 1: "v1", 2: "v2", 3: "v3", 4: "v4", 5: "v5", 6: "v6", VERSION: "current"}[version]
 
 
 def _startup_schema(conn):
     kind = inspect_schema(conn, allow_missing_guards=True)
-    if kind in ("legacy", "v1", "v2", "v3", "v4", "v5"):
+    if kind in ("legacy", "v1", "v2", "v3", "v4", "v5", "v6"):
         raise SchemaError("Migration required. Close the application and run "
-                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1e1/EXCEL_IMPORT.md).')
+                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1e3/THIRD_PARTY_ENFORCEMENT.md).')
     return kind
 
 
@@ -114,6 +126,8 @@ def initialize(conn):
             for sql in closing_statements():
                 conn.execute(sql)
             for sql in import_statements():
+                conn.execute(sql)
+            for sql in party_statements():
                 conn.execute(sql)
             conn.execute(f"PRAGMA user_version = {VERSION}")
         for sql in guard_statements():
