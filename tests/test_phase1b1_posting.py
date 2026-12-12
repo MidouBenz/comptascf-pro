@@ -187,14 +187,15 @@ def test_controlled_upgrade_preserves_posted_history(legacy, source):
     with pytest.raises(SchemaError, match="Migration required"):
         Database(legacy)
     assert snapshot(legacy) == before
-    backup = migration.migrate(legacy)
+    backup = migration.migrate(legacy, target_version=2)
     assert snapshot(backup) == before
     version, schema, records = snapshot(legacy)
     assert version == 2
     if source == 1:
         assert records == before[2]
     assert len([r for r in schema if r[1].startswith("phase1a1_")]) == 15
-    assert migration.migrate(legacy) is None
+    assert migration.migrate(legacy, target_version=2) is None
+    migration.migrate(legacy)
     with closing(Database(legacy)) as db:
         assert db.get_entry(31)["total_debit"] == Decimal("123.45")
         assert db.get_entry(31)["status"] == "validated"
@@ -217,7 +218,7 @@ def test_v2_trigger_install_failure_rolls_back_entire_upgrade(legacy, source, mo
 
     monkeypatch.setattr(migration, "posting_statements", partial_install)
     with pytest.raises(migration.MigrationError, match="injected trigger failure"):
-        migration.migrate(legacy)
+        migration.migrate(legacy, target_version=2)
     assert snapshot(legacy) == before
     backup, = legacy.parent.glob("*.pre-v2-*.bak")
     assert snapshot(backup) == before
@@ -229,12 +230,12 @@ def test_inconsistent_v1_history_and_missing_v2_guard_fail_closed(legacy):
         conn.execute("UPDATE entries SET status='validated', total_credit_centimes=1")
     before = snapshot(legacy)
     with pytest.raises(migration.MigrationError, match="Entry 31.*line totals"):
-        migration.migrate(legacy)
+        migration.migrate(legacy, target_version=2)
     assert snapshot(legacy) == before
     assert not list(legacy.parent.glob("*.pre-v2-*.bak"))
     with closing(sqlite3.connect(legacy)) as conn, conn:
         conn.execute("UPDATE entries SET total_credit_centimes=12345")
-    migration.migrate(legacy)
+    migration.migrate(legacy, target_version=2)
     with closing(sqlite3.connect(legacy)) as conn:
         conn.execute("DROP TRIGGER phase1b1_line_delete")
     with pytest.raises(SchemaError, match="phase1b1_line_delete"):

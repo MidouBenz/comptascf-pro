@@ -8,6 +8,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from app.audit import authorize
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
 from app.schema import initialize
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
@@ -60,7 +61,10 @@ def _atomic_write(method):
             raise AccountingValidationError("Unexpected pending transaction.")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
+            # Only this writer can see the uncommitted correlation token.
+            self.conn.execute("UPDATE audit_meta SET operation_id=lower(hex(randomblob(16)))")
             result = method(self, *args, **kwargs)
+            self.conn.execute("UPDATE audit_meta SET operation_id=NULL")
             self.conn.commit()
             return result
         except (sqlite3.IntegrityError, MoneyError) as exc:
@@ -89,6 +93,7 @@ class Database:
         self.conn.execute("PRAGMA recursive_triggers = ON")
         try:
             initialize(self.conn)
+            self.conn.set_authorizer(authorize)
         except BaseException:
             self.close()
             raise
@@ -152,6 +157,7 @@ class Database:
         row = self.conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
         return dict(row) if row else None
 
+    @_atomic_write
     def create_company(
         self,
         code: str,
@@ -171,9 +177,9 @@ class Database:
             """,
             (code.strip().upper(), name.strip(), nif, nis, rc, ai, address, activity, currency or "DZD"),
         )
-        self.conn.commit()
         return int(cur.lastrowid)
 
+    @_atomic_write
     def update_company(self, company_id: int, **fields: Any) -> None:
         allowed = {"code", "name", "nif", "nis", "rc", "ai", "address", "activity", "currency"}
         updates = {k: v for k, v in fields.items() if k in allowed}
@@ -184,7 +190,6 @@ class Database:
         cols = ", ".join(f"{k} = ?" for k in updates)
         vals = list(updates.values()) + [company_id]
         self.conn.execute(f"UPDATE companies SET {cols} WHERE id = ?", vals)
-        self.conn.commit()
 
     @_atomic_write
     def delete_company(self, company_id: int) -> None:
@@ -225,11 +230,12 @@ class Database:
         )
         return int(cur.lastrowid)
 
+    @_atomic_write
     def set_fiscal_year_closed(self, fy_id: int, is_closed: bool) -> None:
         self.conn.execute("UPDATE fiscal_years SET is_closed = ? WHERE id = ?", (1 if is_closed else 0, fy_id))
-        self.conn.commit()
 
     # --- SCF Accounts ---
+    @_atomic_write
     def seed_scf_accounts(self, company_id: int) -> int:
         """Insert Algerian SCF accounts if not already present. Returns number inserted."""
         count = 0
@@ -250,7 +256,6 @@ class Database:
                     (company_id, *row),
                 )
                 count += 1
-        self.conn.commit()
         return count
 
     def get_accounts(
@@ -367,6 +372,7 @@ class Database:
         query += " ORDER BY code ASC"
         return [dict(r) for r in self.conn.execute(query, params).fetchall()]
 
+    @_atomic_write
     def create_tiers(
         self,
         company_id: int,
@@ -386,9 +392,9 @@ class Database:
             """,
             (company_id, code.strip().upper(), name.strip(), tiers_type, nif, rc, phone, address, account_code.strip()),
         )
-        self.conn.commit()
         return int(cur.lastrowid)
 
+    @_atomic_write
     def update_tiers(self, tiers_id: int, **fields: Any) -> None:
         allowed = {"code", "name", "tiers_type", "nif", "rc", "phone", "address", "account_code"}
         updates = {k: v for k, v in fields.items() if k in allowed}
@@ -397,8 +403,8 @@ class Database:
         cols = ", ".join(f"{k} = ?" for k in updates)
         vals = list(updates.values()) + [tiers_id]
         self.conn.execute(f"UPDATE tiers SET {cols} WHERE id = ?", vals)
-        self.conn.commit()
 
+    @_atomic_write
     def upsert_tiers(
         self,
         company_id: int,
@@ -429,7 +435,6 @@ class Database:
             """,
             (company_id, code, name.strip(), tiers_type, nif.strip(), rc.strip(), phone.strip(), address.strip(), account_code.strip() or "411"),
         )
-        self.conn.commit()
         row = self.conn.execute("SELECT id FROM tiers WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
         return int(row["id"])
 
@@ -441,6 +446,7 @@ class Database:
         self.conn.execute("DELETE FROM tiers WHERE id = ?", (tiers_id,))
 
     # --- Journals ---
+    @_atomic_write
     def seed_default_journals(self, company_id: int) -> None:
         for j in DEFAULT_JOURNALS:
             exists = self.conn.execute(
@@ -455,7 +461,6 @@ class Database:
                     """,
                     (company_id, *j),
                 )
-        self.conn.commit()
 
     def get_journals(self, company_id: int) -> list[dict[str, Any]]:
         rows = self.conn.execute("SELECT * FROM journals WHERE company_id = ? ORDER BY code ASC", (company_id,)).fetchall()
@@ -465,6 +470,7 @@ class Database:
         row = self.conn.execute("SELECT * FROM journals WHERE id = ?", (journal_id,)).fetchone()
         return dict(row) if row else None
 
+    @_atomic_write
     def upsert_journal(
         self,
         company_id: int,
@@ -489,7 +495,6 @@ class Database:
             """,
             (company_id, code, name_ar, name_fr, name_en, journal_type, counterpart_account),
         )
-        self.conn.commit()
         row = self.conn.execute("SELECT id FROM journals WHERE company_id = ? AND code = ?", (company_id, code)).fetchone()
         return int(row["id"])
 

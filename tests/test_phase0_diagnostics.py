@@ -10,6 +10,8 @@ IMPORTANT:
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from decimal import Decimal
 from pathlib import Path
 
@@ -70,10 +72,9 @@ def test_iss001_validated_entry_immutable(isolated_env):
         db.delete_entry(eid)
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-002: No audit_log table or event recording exists.")
 def test_iss002_audit_trail_exists(isolated_env):
     db, _eng, cid, fy_id, journals = isolated_env
-    db.save_entry(
+    eid = db.save_entry(
         cid,
         fy_id,
         journals["OD"],
@@ -90,6 +91,20 @@ def test_iss002_audit_trail_exists(isolated_env):
         for r in db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
     assert "audit_log" in tables or "audit_logs" in tables
+    rows = db.conn.execute(
+        "SELECT * FROM audit_log WHERE company_id=? AND fiscal_year_id=? AND entity_type='entry' "
+        "AND entity_id=? ORDER BY event_id", (cid, fy_id, eid)
+    ).fetchall()
+    assert [row["event_type"] for row in rows] == ["entry.created", "entry.validated"]
+    assert rows[0]["after_json"] == rows[1]["before_json"]
+    assert json.loads(rows[1]["after_json"])["total_debit_centimes"] == 10000
+    with pytest.raises(sqlite3.IntegrityError), db.conn:
+        db.conn.execute("DELETE FROM audit_log")
+    count = db.conn.execute("SELECT count(*) FROM audit_log").fetchone()[0]
+    db.conn.execute("UPDATE companies SET name='Rollback' WHERE id=?", (cid,))
+    assert db.conn.execute("SELECT count(*) FROM audit_log").fetchone()[0] == count + 1
+    db.conn.rollback()
+    assert db.conn.execute("SELECT count(*) FROM audit_log").fetchone()[0] == count
 
 
 @pytest.mark.xfail(strict=True, reason="ISS-003: No backup or restore API exists in Database.")
