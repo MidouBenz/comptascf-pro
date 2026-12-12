@@ -17,9 +17,10 @@ _FIELDS = {
     "entry_lines": ("entry_line", "id entry_id line_no account_code tiers_id label debit_centimes credit_centimes"),
 }
 _ACTIONS = {"INSERT": "created", "UPDATE": "updated", "DELETE": "deleted"}
-EVENT_TYPES = tuple(f"{entity}.{action}" for entity, _ in _FIELDS.values() for action in _ACTIONS.values()) + (
+V3_EVENT_TYPES = tuple(f"{entity}.{action}" for entity, _ in _FIELDS.values() for action in _ACTIONS.values()) + (
     "entry.validated", "fiscal_year.closed", "fiscal_year.reopened",
 )
+EVENT_TYPES = V3_EVENT_TYPES + ("entry.reversed",)
 _NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
 
 
@@ -68,20 +69,33 @@ def _event_trigger(table, op):
     before = "NULL" if op == "INSERT" else _snapshot(table, "OLD")
     after = "NULL" if op == "DELETE" else _snapshot(table, "NEW")
     timing = "BEFORE" if table == "entries" and op == "DELETE" else "AFTER"
-    # The outer OR IGNORE/REPLACE policy can override an inner INSERT policy.
-    # Explicitly abort if SQLite skipped the append, including RAISE(IGNORE).
+    append = _append(event, entity, f"{row}.id", company, year, before, after)
     return f"""CREATE TRIGGER phase1b2_{table}_{op.lower()} {timing} {op} ON {table} BEGIN
-        UPDATE audit_meta SET writing=1 WHERE id=1;
-        INSERT INTO audit_log(event_type,entity_type,entity_id,company_id,fiscal_year_id,
-                              before_json,after_json,operation_id)
-        VALUES({event},'{entity}',{row}.id,{company},{year},{before},{after},
-               (SELECT operation_id FROM audit_meta WHERE id=1));
-        SELECT RAISE(ABORT,'Missing audit event') WHERE changes()<>1;
-        UPDATE audit_meta SET writing=0 WHERE id=1;
+        {append}
     END"""
 
 
-def audit_statements():
+def _append(event, entity, entity_id, company, year, before, after):
+    # The outer conflict policy can override the inner INSERT. Abort on a skipped append.
+    return f"""UPDATE audit_meta SET writing=1 WHERE id=1;
+        INSERT INTO audit_log(event_type,entity_type,entity_id,company_id,fiscal_year_id,
+                              before_json,after_json,operation_id)
+        VALUES({event},'{entity}',{entity_id},{company},{year},{before},{after},
+               (SELECT operation_id FROM audit_meta WHERE id=1));
+        SELECT RAISE(ABORT,'Missing audit event') WHERE changes()<>1;
+        UPDATE audit_meta SET writing=0 WHERE id=1;"""
+
+
+def reversal_event():
+    snapshot = """json_object('original_entry_id',NEW.original_entry_id,
+        'reversal_entry_id',NEW.reversal_entry_id,'reason',NEW.reason||'','created_at',NEW.created_at)"""
+    return _append("'entry.reversed'", "entry", "NEW.original_entry_id",
+                   "(SELECT company_id FROM entries WHERE id=NEW.original_entry_id)",
+                   "(SELECT fiscal_year_id FROM entries WHERE id=NEW.original_entry_id)", "NULL", snapshot)
+
+
+def audit_statements(*, version=3):
+    events = V3_EVENT_TYPES if version == 3 else EVENT_TYPES
     yield f"""CREATE TABLE audit_meta (
         id INTEGER PRIMARY KEY CHECK(id=1),
         activated_at TEXT NOT NULL DEFAULT ({_NOW}),
@@ -91,7 +105,7 @@ def audit_statements():
     yield f"""CREATE TABLE audit_log (
         event_id INTEGER PRIMARY KEY AUTOINCREMENT CHECK(event_id>0),
         occurred_at TEXT NOT NULL DEFAULT ({_NOW}),
-        event_type TEXT NOT NULL CHECK(event_type IN {EVENT_TYPES}),
+        event_type TEXT NOT NULL CHECK(event_type IN {events}),
         entity_type TEXT NOT NULL,
         entity_id INTEGER NOT NULL,
         company_id INTEGER NOT NULL,
@@ -123,8 +137,8 @@ def audit_statements():
             yield _event_trigger(table, op)
 
 
-def install_audit(conn):
-    for sql in audit_statements():
+def install_audit(conn, *, version=3):
+    for sql in audit_statements(version=version):
         conn.execute(sql)
         if sql.startswith("CREATE TABLE audit_meta "):
             conn.execute("INSERT INTO audit_meta(id) VALUES(1)")
@@ -133,7 +147,7 @@ def install_audit(conn):
 def authorize(action, table, column, database, source):
     """Keep ad hoc desktop SQL from opening the trigger-only append window."""
     if action == sqlite3.SQLITE_UPDATE and table == "audit_meta" and column == "writing":
-        if not source or not source.startswith("phase1b2_"):
+        if source != "phase1b3_record" and not (source and source.startswith("phase1b2_")):
             return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_OK
 

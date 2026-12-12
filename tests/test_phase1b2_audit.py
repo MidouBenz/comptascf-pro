@@ -34,7 +34,7 @@ def test_fresh_and_reopened_schema(tmp_path):
     path = tmp_path / "fresh.db"
     with closing(Database(path)) as db:
         assert inspect_schema(db.conn) == "current"
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 4
         check_guards(db.conn)
         assert not db.conn.execute("PRAGMA foreign_key_list(audit_log)").fetchall()
         activated = db.conn.execute("SELECT activated_at FROM audit_meta").fetchone()[0]
@@ -225,13 +225,15 @@ def test_upgrade_to_v3(legacy, source):
     with pytest.raises(SchemaError, match="Migration required"):
         Database(legacy)
     assert snapshot(legacy) == before
-    backup = migration.migrate(legacy)
+    backup = migration.migrate(legacy, target_version=3)
     assert snapshot(backup) == before
-    assert migration.migrate(legacy) is None
+    assert migration.migrate(legacy, target_version=3) is None
     assert len(list(legacy.parent.glob("*.pre-v3-*.bak"))) == 1
     if source:
         tables = snapshot(legacy)[2]
         assert {k: tables[k] for k in before[2]} == before[2]
+    assert snapshot(legacy)[0] == 3
+    migration.migrate(legacy)
     with closing(Database(legacy)) as db:
         check_guards(db.conn)
         assert events(db.conn) == []
@@ -256,7 +258,7 @@ def test_audit_install_failure_rolls_back_all_stages(legacy, source, monkeypatch
 
     monkeypatch.setattr(migration, "install_audit", failing)
     with pytest.raises(migration.MigrationError, match="injected after audit install"):
-        migration.migrate(legacy)
+        migration.migrate(legacy, target_version=3)
     backup, = legacy.parent.glob("*.pre-v3-*.bak")
     assert snapshot(legacy) == snapshot(backup) == before
 

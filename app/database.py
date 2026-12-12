@@ -10,6 +10,7 @@ from typing import Any
 
 from app.audit import authorize
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
+from app.reversals import valid_reason
 from app.schema import initialize
 from app.scf_seed import DEFAULT_JOURNALS, SCF_ACCOUNTS, seed_demo_data
 
@@ -94,6 +95,8 @@ class Database:
         try:
             initialize(self.conn)
             self.conn.set_authorizer(authorize)
+            self._pending_reversal = None
+            self.conn.create_function("reversal_allowed", 4, lambda *row: row == self._pending_reversal)
         except BaseException:
             self.close()
             raise
@@ -727,16 +730,95 @@ class Database:
             raise AccountingValidationError("Entry not found.")
         if entry["status"] == "validated":
             raise AccountingValidationError("err_validated_readonly")
-        self._entry_context(entry["company_id"], entry["fiscal_year_id"], entry["journal_id"], entry["entry_date"])
+        self._check_posting(entry)
+        cursor = self.conn.execute("UPDATE entries SET status='validated' WHERE id=? AND status='draft'", (entry_id,))
+        if cursor.rowcount != 1:
+            raise AccountingValidationError("err_invalid_posting")
+
+    def _check_posting(self, entry):
+        context = self._entry_context(
+            entry["company_id"], entry["fiscal_year_id"], entry["journal_id"], entry["entry_date"]
+        )
         self._check_line_owners(entry["company_id"], entry["lines"])
         prepared, total = prepare_entry_amounts(entry["lines"])
         if len(prepared) != len(entry["lines"]):
             raise AccountingValidationError("err_invalid_posting")
         if to_centimes(entry["total_debit"]) != total or to_centimes(entry["total_credit"]) != total:
             raise AccountingValidationError("Stored entry totals disagree with its lines.")
-        cursor = self.conn.execute("UPDATE entries SET status='validated' WHERE id=? AND status='draft'", (entry_id,))
+        return context
+
+    def reversal_link(self, entry_id: int) -> dict | None:
+        row = self.conn.execute("""
+            SELECT link.*, o.entry_number AS original_number, r.entry_number AS reversal_number
+            FROM entry_reversals link
+            JOIN entries o ON o.id=link.original_entry_id JOIN entries r ON r.id=link.reversal_entry_id
+            WHERE link.original_entry_id=? OR link.reversal_entry_id=?
+        """, (entry_id, entry_id)).fetchone()
+        return dict(row) if row else None
+
+    def _reversal_source(self, company_id, fiscal_year_id, original_entry_id):
+        entry = self.get_entry(original_entry_id)
+        if (not entry or entry["status"] != "validated" or entry["company_id"] != company_id
+                or entry["fiscal_year_id"] != fiscal_year_id or self.reversal_link(original_entry_id)):
+            raise AccountingValidationError("err_reversal_invalid")
+        fy, journal = self._check_posting(entry)
+        numbers = [line["line_no"] for line in entry["lines"]]
+        if any(type(n) is not int or n < 1 for n in numbers) or len(set(numbers)) != len(numbers):
+            raise AccountingValidationError("err_invalid_posting")
+        return entry, fy, journal
+
+    def can_reverse_entry(self, company_id: int, fiscal_year_id: int, original_entry_id: int) -> bool:
+        try:
+            self._reversal_source(company_id, fiscal_year_id, original_entry_id)
+        except (AccountingValidationError, MoneyError):
+            return False
+        return True
+
+    @_atomic_write
+    def reverse_entry(self, company_id: int, fiscal_year_id: int, original_entry_id: int,
+                      reversal_date: str, reason: str) -> int:
+        """Post one complete inverse in the original journal. Return the new entry ID."""
+        entry, fy, journal = self._reversal_source(company_id, fiscal_year_id, original_entry_id)
+        _valid_date(reversal_date)
+        if not entry["entry_date"] <= reversal_date <= fy["end_date"]:
+            raise AccountingValidationError("err_reversal_date")
+        if not valid_reason(reason):
+            raise AccountingValidationError("err_reversal_reason")
+
+        reason = reason.strip()
+        number = self._next_entry_number(fiscal_year_id, journal["code"], fy["year_label"])
+        cursor = self.conn.execute("""
+            INSERT INTO entries(company_id,fiscal_year_id,journal_id,entry_number,entry_date,
+                                reference,description,status,total_debit_centimes,total_credit_centimes)
+            SELECT company_id,fiscal_year_id,journal_id,?,?,reference,?,'draft',
+                   total_credit_centimes,total_debit_centimes FROM entries WHERE id=?
+        """, (number, reversal_date, reason, original_entry_id))
         if cursor.rowcount != 1:
             raise AccountingValidationError("err_invalid_posting")
+        reversal_id = cursor.lastrowid
+        cursor = self.conn.execute("""
+            INSERT INTO entry_lines(entry_id,line_no,account_code,tiers_id,label,debit_centimes,credit_centimes)
+            SELECT ?,line_no,account_code,tiers_id,label,credit_centimes,debit_centimes
+            FROM entry_lines WHERE entry_id=? ORDER BY line_no
+        """, (reversal_id, original_entry_id))
+        if cursor.rowcount != len(entry["lines"]):
+            raise AccountingValidationError("err_invalid_posting")
+        self._post_draft(reversal_id)
+
+        operation = self.conn.execute("SELECT operation_id FROM audit_meta WHERE id=1").fetchone()[0]
+        self._pending_reversal = (original_entry_id, reversal_id, reason, operation)
+        try:
+            cursor = self.conn.execute("""
+                INSERT INTO entry_reversals(original_entry_id,reversal_entry_id,reason,operation_id)
+                VALUES(?,?,?,?)
+            """, self._pending_reversal)
+        finally:
+            self._pending_reversal = None
+        if cursor.rowcount != 1 or not self.conn.execute("""
+            SELECT 1 FROM audit_log WHERE event_type='entry.reversed' AND entity_id=? AND operation_id=?
+        """, (original_entry_id, operation)).fetchone():
+            raise AccountingValidationError("err_reversal_invalid")
+        return reversal_id
 
     @_atomic_write
     def delete_entry(self, entry_id: int) -> None:

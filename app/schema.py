@@ -1,12 +1,13 @@
-"""Recognize the legacy, integer-centime, posting and audit schemas."""
+"""Recognize the legacy, integer-centime, posting, audit and reversal schemas."""
 
 from pathlib import Path
 
 from app.audit import audit_statements, install_audit
 from app.integrity_guards import guard_statements
 from app.posting_guards import posting_statements
+from app.reversals import reversal_statements
 
-VERSION = 3
+VERSION = 4
 MONEY_FIELDS = {"entries": ("total_debit", "total_credit"), "entry_lines": ("debit", "credit")}
 # This file contains only table and index definitions. Execute each in the caller's transaction.
 DDL = {
@@ -31,7 +32,7 @@ def legacy_definition(table):
 
 def inspect_schema(conn, *, allow_missing_guards=False):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (0, 1, 2, VERSION):
+    if version not in (0, 1, 2, 3, VERSION):
         raise SchemaError(f"Unsupported database schema version {version}.")
     objects = dict(conn.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL"))
     if version == 0 and not objects:
@@ -49,30 +50,35 @@ def inspect_schema(conn, *, allow_missing_guards=False):
             expected[sql.split()[2]] = sql
     elif any(name.lower().startswith("phase1b1_") for name in objects):
         raise SchemaError(f"Inconsistent schema version {version}: unexpected v2 triggers.")
-    if version == 3:
-        for sql in audit_statements():
+    if version >= 3:
+        for sql in audit_statements(version=version):
             expected[sql.split()[2]] = sql
     elif any(name.lower().startswith(("phase1b2_", "idx_audit_")) or
              name.lower() in ("audit_log", "audit_meta") for name in objects):
         raise SchemaError(f"Inconsistent schema version {version}: unexpected audit objects.")
+    if version >= 4:
+        for sql in reversal_statements():
+            expected[sql.split()[2]] = sql
+    elif any(name.lower().startswith("phase1b3_") or name.lower() == "entry_reversals" for name in objects):
+        raise SchemaError(f"Inconsistent schema version {version}: unexpected reversal objects.")
     for name, definition in expected.items():
         # Compare the complete constraints, references and guard bodies with the approved DDL.
         if objects.get(name, "").split() != definition.split():
             raise SchemaError(f"Inconsistent schema version {version}: missing or altered {name}.")
-    if version == 3 and not conn.execute(
+    if version >= 3 and not conn.execute(
         "SELECT 1 FROM audit_meta WHERE id=1 AND writing=0 AND operation_id IS NULL"
     ).fetchone():
         raise SchemaError("Missing or inconsistent audit metadata.")
     if missing_guard:
         return "missing_guards"
-    return {0: "legacy", 1: "v1", 2: "v2", VERSION: "current"}[version]
+    return {0: "legacy", 1: "v1", 2: "v2", 3: "v3", VERSION: "current"}[version]
 
 
 def _startup_schema(conn):
     kind = inspect_schema(conn, allow_missing_guards=True)
-    if kind in ("legacy", "v1", "v2"):
+    if kind in ("legacy", "v1", "v2", "v3"):
         raise SchemaError("Migration required. Close the application and run "
-                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1b2/AUDIT_TRAIL.md).')
+                          'python -m app.migrate "PATH_TO_ISOLATED_COPY" (see docs/phase1b3/REVERSALS.md).')
     return kind
 
 
@@ -89,7 +95,9 @@ def initialize(conn):
                 conn.execute(sql)
             for sql in posting_statements():
                 conn.execute(sql)
-            install_audit(conn)
+            install_audit(conn, version=VERSION)
+            for sql in reversal_statements():
+                conn.execute(sql)
             conn.execute(f"PRAGMA user_version = {VERSION}")
         for sql in guard_statements():
             conn.execute(sql.replace("CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ", 1))

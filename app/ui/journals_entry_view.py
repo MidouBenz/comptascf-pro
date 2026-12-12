@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import sqlite3
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
@@ -32,6 +33,7 @@ from app.database import AccountingValidationError, Database
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, journal_name, tr
 from app.money import ZERO, MoneyError, exact_calculation, parse_amount_cell
+from app.reversals import valid_reason
 from app.ui.icons import svg_icon
 from app.ui.import_dialog import ExcelImportDialog
 
@@ -71,6 +73,40 @@ class JournalDialog(QDialog):
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         form.addRow(btns)
+
+
+class ReversalDialog(QDialog):
+    def __init__(self, entry, year_end, lang, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("reverse_entry", lang))
+        self.setMinimumWidth(440)
+        form = QFormLayout(self)
+        for key, value in (("entry_number", entry["entry_number"]), ("entry_date", entry["entry_date"]),
+                           ("journal", entry["journal_code"]), ("amount", fmt_amount(entry["total_debit"]) + " DZD")):
+            label = QLabel(value)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            form.addRow(tr(key, lang), label)
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.date_edit.setDateRange(QDate.fromString(entry["entry_date"], "yyyy-MM-dd"),
+                                    QDate.fromString(year_end, "yyyy-MM-dd"))
+        self.date_edit.setDate(QDate.currentDate())
+        form.addRow(tr("reversal_date", lang), self.date_edit)
+        self.reason = QLineEdit()
+        self.reason.setPlaceholderText(tr("err_reversal_reason", lang))
+        form.addRow(tr("reversal_reason", lang) + " *", self.reason)
+        notice = QLabel(tr("reversal_confirm", lang))
+        notice.setWordWrap(True)
+        form.addRow(notice)
+        buttons = QDialogButtonBox()
+        self.confirm = buttons.addButton(tr("reverse_entry", lang), QDialogButtonBox.ButtonRole.AcceptRole)
+        self.cancel = buttons.addButton(tr("cancel", lang), QDialogButtonBox.ButtonRole.RejectRole)
+        self.confirm.setEnabled(False)
+        self.reason.textChanged.connect(lambda text: self.confirm.setEnabled(valid_reason(text)))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
 
 
 class JournalsEntryView(QWidget):
@@ -174,7 +210,17 @@ class JournalsEntryView(QWidget):
         self.desc_lbl = QLabel()
         self.desc_edit = QLineEdit()
         self.readonly_notice = QLabel()
-        ed_lay.addWidget(self.readonly_notice)
+        review = QHBoxLayout()
+        review.addWidget(self.readonly_notice, 1)
+        self.reverse_btn = QPushButton()
+        self.reverse_btn.setEnabled(False)
+        self.reverse_btn.clicked.connect(self._reverse_selected)
+        self.linked_btn = QPushButton()
+        self.linked_btn.clicked.connect(self._view_linked_entry)
+        for button in (self.reverse_btn, self.linked_btn):
+            button.hide()
+            review.addWidget(button)
+        ed_lay.addLayout(review)
         self.readonly_notice.hide()
         self.entry_no_lbl = QLabel("—")
         self.entry_no_lbl.setStyleSheet("font-weight: 700; color: #1D4ED8;")
@@ -301,6 +347,7 @@ class JournalsEntryView(QWidget):
 
         self.new_btn.setText("+ " + tr("new_entry", self.lang))
         self.dup_btn.setText(tr("duplicate_entry", self.lang))
+        self.reverse_btn.setText(tr("reverse_entry", self.lang))
         self.val_btn.setText(tr("validate_selected", self.lang))
         self.del_entry_btn.setText(tr("delete", self.lang))
         self.exp_pdf_btn.setText(tr("export_pdf", self.lang))
@@ -404,6 +451,8 @@ class JournalsEntryView(QWidget):
             if e["id"] == self.editing_entry_id:
                 self.entries_table.selectRow(r)
         self.entries_table.blockSignals(False)
+        if not self.readonly_notice.isHidden():
+            self._refresh_reversal(True)
 
     def _make_account_combo(self, selected_code: str = "") -> QComboBox:
         combo = QComboBox()
@@ -573,6 +622,51 @@ class JournalsEntryView(QWidget):
         self.del_entry_btn.setEnabled(existing and not locked)
         self.val_btn.setEnabled(existing and not locked)
         self.readonly_notice.setVisible(locked)
+        self._refresh_reversal(locked)
+
+    def _refresh_reversal(self, locked):
+        eid = self.editing_entry_id
+        link = self.db.reversal_link(eid) if locked else None
+        self.linked_btn.setVisible(bool(link))
+        self.reverse_btn.setVisible(locked and not link)
+        self.reverse_btn.setEnabled(locked and not link and self.db.can_reverse_entry(
+            self.company_id, self.fiscal_year_id, eid))
+        if link:
+            original = link["original_entry_id"] == eid
+            key = "reversed_by" if original else "reversal_of"
+            number = link["reversal_number" if original else "original_number"]
+            self.linked_btn.setText(tr(key, self.lang).format(number=number.replace("&", "&&")))
+
+    def _view_linked_entry(self):
+        link = self.db.reversal_link(self.editing_entry_id)
+        if link:
+            original, reversal = link["original_entry_id"], link["reversal_entry_id"]
+            self._load_entry(reversal if self.editing_entry_id == original else original)
+            self.filter_search.clear()
+            self.refresh_entries_list()
+
+    def _reverse_selected(self):
+        eid = self.editing_entry_id
+        if not self.db.can_reverse_entry(self.company_id, self.fiscal_year_id, eid):
+            self._show_entry_error(AccountingValidationError("err_reversal_invalid"))
+            self._load_entry(eid)
+            return
+        year = self.db.get_fiscal_year(self.fiscal_year_id)
+        dialog = ReversalDialog(self.db.get_entry(eid), year["end_date"], self.lang, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            rid = self.db.reverse_entry(self.company_id, self.fiscal_year_id, eid,
+                                        dialog.date_edit.date().toString("yyyy-MM-dd"), dialog.reason.text())
+        except (AccountingValidationError, sqlite3.Error) as exc:
+            self._show_entry_error(exc)
+            self._load_entry(eid)
+            return
+        self._load_entry(rid)
+        self.filter_search.clear()
+        self.refresh_entries_list()
+        QMessageBox.information(self, tr("success", self.lang),
+                                tr("reversal_created", self.lang).format(number=self.entry_no_lbl.text()))
 
     def _begin_new_entry(self) -> None:
         self.editing_entry_id = None
@@ -604,7 +698,7 @@ class JournalsEntryView(QWidget):
 
     def _load_entry(self, entry_id: int) -> None:
         entry = self.db.get_entry(entry_id)
-        if not entry:
+        if not entry or entry["company_id"] != self.company_id or entry["fiscal_year_id"] != self.fiscal_year_id:
             return
         self.editing_entry_id = entry_id
         self.entry_no_lbl.setText(entry["entry_number"])
@@ -672,7 +766,7 @@ class JournalsEntryView(QWidget):
         except (AccountingValidationError, MoneyError) as exc:
             self._show_entry_error(exc)
 
-    def _show_entry_error(self, exc: ValueError) -> None:
+    def _show_entry_error(self, exc: Exception) -> None:
         key = str(exc)
         if key.startswith("err_account_invalid:"):
             msg = f"{tr('err_account_invalid', self.lang)} ({key.split(':', 1)[1]})"

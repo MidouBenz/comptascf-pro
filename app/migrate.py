@@ -1,4 +1,4 @@
-"""Explicit, transactional migration of monetary storage, posting protections and audit history."""
+"""Explicit, transactional migration of monetary storage, posting, history and reversals."""
 
 import argparse
 from contextlib import closing
@@ -7,10 +7,11 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from app.audit import install_audit
+from app.audit import audit_statements, install_audit
 from app.integrity_guards import guard_rules, guard_statements
 from app.money import MAX_CENTIMES, MoneyError, from_centimes, to_centimes
 from app.posting_guards import posting_statements
+from app.reversals import reversal_statements
 from app.schema import DDL, MONEY_FIELDS, VERSION, SchemaError, inspect_schema
 
 
@@ -189,9 +190,35 @@ def _rebuild(conn, indexes):
         conn.execute(sql)
 
 
+def _install_v4(conn):
+    # SQLite cannot extend the event_type CHECK in place. Only rebuild the
+    # log, preserving its sequence and every attached index and trigger.
+    for (table,) in conn.execute("SELECT name FROM sqlite_schema WHERE type='table'"):
+        for fk in conn.execute(f"PRAGMA foreign_key_list({_quote(table)})"):
+            if fk[2].lower() == "audit_log":
+                raise MigrationError(f"Review {table}'s foreign key to audit_log before migrating.")
+    attached = conn.execute("""SELECT sql FROM sqlite_schema WHERE tbl_name='audit_log'
+        AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid""").fetchall()
+    sequence = conn.execute("SELECT rowid,name,seq FROM sqlite_sequence WHERE name='audit_log'").fetchall()
+    conn.execute("CREATE TEMP TABLE old_log AS SELECT * FROM main.audit_log")
+    conn.execute("DROP TABLE main.audit_log")
+    conn.execute(next(sql for sql in audit_statements(version=4) if sql.startswith("CREATE TABLE audit_log ")))
+    conn.execute("INSERT INTO main.audit_log SELECT * FROM temp.old_log")
+    for left, right in (("temp.old_log", "main.audit_log"), ("main.audit_log", "temp.old_log")):
+        if conn.execute(f"SELECT * FROM {left} EXCEPT SELECT * FROM {right} LIMIT 1").fetchone():
+            raise MigrationError("Audit history differs after migration.")
+    conn.execute("DROP TABLE temp.old_log")
+    conn.execute("DELETE FROM sqlite_sequence WHERE name='audit_log'")
+    conn.executemany("INSERT INTO sqlite_sequence(rowid,name,seq) VALUES(?,?,?)", sequence)
+    for (sql,) in attached:
+        conn.execute(sql)
+    for sql in reversal_statements():
+        conn.execute(sql)
+
+
 def migrate(database, *, timeout=5, target_version=VERSION):
     """Migrate an existing isolated copy. Return its backup path, or None if current."""
-    if target_version not in (1, 2, VERSION):
+    if target_version not in (1, 2, 3, VERSION):
         raise MigrationError(f"Unsupported migration target {target_version}.")
     path = Path(database).resolve(strict=True)
     backup = None
@@ -221,9 +248,14 @@ def migrate(database, *, timeout=5, target_version=VERSION):
                 conn.execute("PRAGMA user_version=2")
                 inspect_schema(conn)
                 _check_database(conn)
-            if target_version == 3:
+            if source < 3 <= target_version:
                 install_audit(conn)
                 conn.execute("PRAGMA user_version=3")
+                inspect_schema(conn)
+                _check_database(conn)
+            if source < 4 <= target_version:
+                _install_v4(conn)
+                conn.execute("PRAGMA user_version=4")
                 inspect_schema(conn)
                 _check_database(conn)
         return backup
@@ -235,7 +267,7 @@ def migrate(database, *, timeout=5, target_version=VERSION):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path, help="Path to the isolated database copy to migrate")
-    parser.add_argument("--target-version", type=int, choices=(1, 2, VERSION), default=VERSION)
+    parser.add_argument("--target-version", type=int, choices=(1, 2, 3, VERSION), default=VERSION)
     args = parser.parse_args(argv)
     try:
         backup = migrate(args.database, target_version=args.target_version)
