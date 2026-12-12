@@ -6,7 +6,7 @@ import sqlite3
 
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -26,8 +26,10 @@ from PySide6.QtWidgets import (
 )
 
 from app.accounting_engine import AccountingEngine
-from app.database import AccountingValidationError, Database
-from app.i18n import tr
+from app.closing import ClosingError, next_period
+from app.database import Database
+from app.i18n import fmt_amount, tr
+from app.money import from_centimes
 
 
 class CompanyDialog(QDialog):
@@ -111,6 +113,8 @@ class FiscalYearDialog(QDialog):
 
 class DossiersView(QWidget):
     """Manage companies (Dossiers) and fiscal years (Exercices)."""
+
+    opening_requested = Signal(object)
 
     def __init__(
         self,
@@ -367,16 +371,66 @@ class DossiersView(QWidget):
 
     def _close_fy(self) -> None:
         row = self.fy_table.currentRow()
-        if row < 0 or not self.selected_company_id:
+        company = self.selected_company_id
+        if row < 0 or not company or not self.close_fy_btn.isEnabled():
             return
-        fy_id = int(self.fy_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
-        ans = QMessageBox.question(self, tr("confirm", self.lang), tr("close_year_confirm", self.lang))
-        if ans != QMessageBox.StandardButton.Yes:
-            return
+        source = int(self.fy_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        self.close_fy_btn.setEnabled(False)
         try:
-            next_fy_id = self.engine.close_fiscal_year(self.selected_company_id, fy_id)
-            QMessageBox.information(self, tr("success", self.lang), tr("msg_saved", self.lang))
-            self.on_context_changed(self.selected_company_id, next_fy_id)
-        except AccountingValidationError as exc:
-            msg = tr(str(exc), self.lang)
-            QMessageBox.warning(self, tr("error", self.lang), msg)
+            self._confirm_closing(company, source)
+        finally:
+            self.close_fy_btn.setEnabled(True)
+
+    def _confirm_closing(self, company, source):
+        lang = self.lang
+        heading = ""
+        try:
+            year = self.db.get_fiscal_year(source)
+            owner = self.db.get_company(company)
+            if year and owner and year["company_id"] == company:
+                heading = f"{owner['name']} · {year['year_label']}"
+                start, end = next_period(year["end_date"])
+                heading += f" → {end[:4]} ({start} – {end})"
+            plan = self.engine.closing_preflight(company, source)
+            heading = f"{plan.company_name} · {plan.source_label} → {plan.label} ({plan.start} – {plan.end})"
+            summary = tr("close_summary", lang).format(
+                count=int(bool(plan.balances)), lines=len(plan.balances), amount=fmt_amount(from_centimes(plan.total)))
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle(tr("close_year", lang))
+            prompt.setTextFormat(Qt.TextFormat.PlainText)
+            prompt.setText(heading)
+            prompt.setInformativeText(summary + "\n\n" + tr("close_year_confirm", lang))
+            prompt.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            prompt.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            if prompt.exec() != QMessageBox.StandardButton.Yes:
+                return
+            destination = self.engine.close_fiscal_year(company, source, confirmed=plan)
+        except Exception as exc:
+            message = exc.message(lang) if isinstance(exc, ClosingError) else tr(str(exc), lang)
+            QMessageBox.warning(self, tr("close_failed", lang), f"{heading}\n{message}")
+            return
+
+        # Closing is already committed. A selector refresh failure must never
+        # invite a second attempt at the accounting operation.
+        result = tr("close_done", lang).format(source=plan.source_label, next=plan.label) + "\n" + summary
+        if plan.number:
+            result += f"\n{tr('nav_entries', lang)} · {plan.number}"
+        try:
+            self.fiscal_year_id = destination
+            self._load_fiscal_years(company)
+            self.on_context_changed(company, destination)
+        except Exception as exc:
+            QMessageBox.warning(self, tr("close_year", lang), f"{result}\n{tr('close_refresh', lang)}\n{exc}")
+            return
+        if not plan.number:
+            QMessageBox.information(self, tr("success", lang), result)
+            return
+        notice = QMessageBox(self)
+        notice.setWindowTitle(tr("success", lang))
+        notice.setTextFormat(Qt.TextFormat.PlainText)
+        notice.setText(result)
+        notice.setStandardButtons(QMessageBox.StandardButton.Ok)
+        view = notice.addButton(tr("nav_entries", lang), QMessageBox.ButtonRole.ActionRole)
+        notice.exec()
+        if notice.clickedButton() == view:
+            self.opening_requested.emit(destination)

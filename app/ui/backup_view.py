@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.backup import BackupService
+from app.schema import VERSION
 from app.i18n import tr
 
 
@@ -193,6 +194,9 @@ class BackupView(QWidget):
                 f"\u2066{result.path}\u2069\nv{result.schema} · {result.size:,} {self.label('size')}\nSHA-256 {result.sha256}")
 
     def _confirm(self, selected):
+        if selected.schema != VERSION:
+            self.message.setText(self.label("legacy"))
+            return False
         if self.db.conn.in_transaction:
             self.message.setText(self.label("pending"))
             return False

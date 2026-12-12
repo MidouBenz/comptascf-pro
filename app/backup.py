@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.maintenance import check_startup, control_dir, lock, regular
 from app.migrate import _connect
+from app.schema import VERSION, SchemaError
 from app.snapshots import (Snapshot, check_connection, check_copy, create_snapshot,
                            manifest, read_json, sidecars, stage, standalone,
                            sync_directory, temporary, utc, verify, write_json)
@@ -79,6 +80,11 @@ class BackupService:
         with self._operation("manual", self.path, directory):
             return self._create(directory, "manual")
 
+    def pre_closing(self):
+        directory = self.root / "pre-closing"
+        with self._operation("pre-closing", self.path, directory):
+            return self._create(directory, "pre-closing")
+
     def verify_current(self):
         with self._operation("integrity", self.path):
             with closing(_connect(self.path, "ro", 2)) as conn:
@@ -98,6 +104,8 @@ class BackupService:
         with self._operation("restore", selected.path, self.path) as failure:
             if verify(self._separate(selected.path)) != selected:
                 raise ValueError("Backup changed since confirmation. Verify it again.")
+            if selected.schema != VERSION:
+                raise SchemaError(f"Legacy v{selected.schema}. Migrate an isolated copy and create a new backup.")
             if close:
                 close()  # must run on the connection owner's thread
             with lock(self.root / "users.lock"):
@@ -204,7 +212,7 @@ class BackupService:
             info = regular(path)
         except (FileNotFoundError, ValueError, sqlite3.DatabaseError):
             return None
-        if (item.kind != "automatic" or info.st_ino != event.get("inode")
+        if (item.schema != VERSION or item.kind != "automatic" or info.st_ino != event.get("inode")
                 or info.st_mtime_ns != event.get("modified")
                 or any(event.get(k) != v for k, v in item.metadata().items())):
             return None

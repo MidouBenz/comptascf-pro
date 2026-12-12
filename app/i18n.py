@@ -164,9 +164,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Check the backup pair, folder permissions, free space and open clients.",
     },
     "bk_legacy": {
-        "ar": "قم بترحيل نسخة معزولة فقط وأنشئ نسخة احتياطية جديدة بالإصدار الرابع.",
-        "fr": "Migrez uniquement une copie isolée et créez une sauvegarde v4.",
-        "en": "Migrate only an isolated copy and create a new v4 backup.",
+        "ar": "قم بترحيل نسخة معزولة فقط وأنشئ نسخة احتياطية جديدة بالإصدار الخامس.",
+        "fr": "Migrez uniquement une copie isolée et créez une sauvegarde v5.",
+        "en": "Migrate only an isolated copy and create a new v5 backup.",
     },
     "bk_saved": {
         "ar": "حُفظت إعدادات النسخ الاحتياطي.",
@@ -320,10 +320,110 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "open": {"ar": "مفتوحة", "fr": "Ouvert", "en": "Open"},
     "activate_dossier": {"ar": "تفعيل الملف والسنة", "fr": "Activer ce dossier", "en": "Set Active"},
     "close_year": {"ar": "إغلاق السنة وترحيل الأرصدة", "fr": "Clôturer & Générer À-nouveaux", "en": "Close Year & Roll Over"},
+    "bk_pre-closing": {
+        "ar": "نسخة قبل الإغلاق",
+        "fr": "Avant clôture",
+        "en": "Pre-closing backup",
+    },
     "close_year_confirm": {
-        "ar": "سيتم إغلاق السنة المالية الحالية وإنشاء السنة الموالية مع ترحيل أرصدة الأصول والخصوم (1-5) والنتيجة (120/129) في يومية الأرصدة الافتتاحية (AN). هل تريد المتابعة؟",
-        "fr": "L'exercice courant sera clôturé et l'exercice suivant sera créé avec les à-nouveaux des classes 1 à 5 et le résultat (120/129) dans le journal AN. Continuer ?",
-        "en": "This will close the current fiscal year, create the next year, and roll over classes 1-5 balances plus net income (120/129) into the opening journal (AN). Continue?",
+        "ar": "سيتم قفل السنة نهائيًا بعد حفظ نسخة احتياطية محمية والتحقق منها. ستُرحّل أرصدة الأصناف 1–5 والنتيجة (120/129) دون توزيعها. هل تريد المتابعة؟",
+        "fr": "Une sauvegarde protégée et vérifiée est obligatoire. L’exercice sera verrouillé définitivement. Les soldes des classes 1 à 5 et le résultat (120/129) seront reportés sans affectation. Continuer ?",
+        "en": "A verified, protected backup is required. This will permanently lock the year and carry classes 1–5 and the result (120/129) forward without allocation. Continue?",
+    },
+    "close_summary": {
+        "ar": "قيود الافتتاح {count} · الأسطر {lines}\nالمدين = الدائن = {amount} دج",
+        "fr": "Écritures AN {count} · Lignes {lines}\nDébit = crédit = {amount} DZD",
+        "en": "Opening entries {count} · Lines {lines}\nDebit = credit = {amount} DZD",
+    },
+    "close_done": {
+        "ar": "أُغلقت سنة {source} وطُوبقت أرصدة الحسابات والمتعاملين لسنة {next}.",
+        "fr": "Exercice {source} clôturé. Soldes des comptes et des tiers rapprochés pour {next}.",
+        "en": "Year {source} closed. Account and third-party balances reconciled for {next}.",
+    },
+    "close_refresh": {
+        "ar": "تعذّر تحديث العرض. أعد فتح الملف.",
+        "fr": "Actualisation impossible. Rouvrez le dossier.",
+        "en": "Refresh failed. Reopen the company.",
+    },
+    "close_scope": {
+        "ar": "تحقق من المؤسسة والسنة المحددة.",
+        "fr": "Vérifiez le dossier et l’exercice sélectionnés.",
+        "en": "Check the selected company and fiscal year.",
+    },
+    "close_dates": {
+        "ar": "تحقق من تواريخ السنة {detail}.",
+        "fr": "Vérifiez les dates de l’exercice {detail}.",
+        "en": "Check fiscal year dates for {detail}.",
+    },
+    "close_overlap": {
+        "ar": "توجد سنة مكررة أو متداخلة. راجع {detail}.",
+        "fr": "Exercice existant ou chevauchement. Vérifiez {detail}.",
+        "en": "Existing or overlapping fiscal year. Review {detail}.",
+    },
+    "close_drafts": {
+        "ar": "راجع المسودات قبل الإغلاق. عددها {detail}.",
+        "fr": "Examinez les brouillons avant clôture ({detail}).",
+        "en": "Review the remaining draft entries before closing ({detail}).",
+    },
+    "close_entry": {
+        "ar": "راجع تاريخ القيد {detail} ويوميته وتوازنه.",
+        "fr": "Vérifiez la date, le journal et l’équilibre de l’écriture {detail}.",
+        "en": "Check the date, journal, lines and totals of entry {detail}.",
+    },
+    "close_account": {
+        "ar": "راجع تفعيل الحساب {detail} وتصنيفه وطبيعته.",
+        "fr": "Vérifiez l’activation, la classe et le sens du compte {detail}.",
+        "en": "Check the active detail account, class and normal side for {detail}.",
+    },
+    "close_party": {
+        "ar": "تحقق من الحساب والمتعامل داخل المؤسسة ({detail}).",
+        "fr": "Vérifiez le compte et le tiers du dossier ({detail}).",
+        "en": "Check the account and company’s third party ({detail}).",
+    },
+    "close_journal": {
+        "ar": "تحقق من وجود يومية AN من نوع الافتتاح.",
+        "fr": "Vérifiez la présence du journal AN de type ouverture.",
+        "en": "Check that journal AN exists and has type opening.",
+    },
+    "close_pending": {
+        "ar": "أكمل التعديلات واستخدم قاعدة بيانات محفوظة على القرص.",
+        "fr": "Terminez les modifications et utilisez une base sur disque.",
+        "en": "Finish pending edits and use a file database.",
+    },
+    "close_limit": {
+        "ar": "يتجاوز قيد الافتتاح حد 64 بت بالسنتيم.",
+        "fr": "L’écriture AN dépasse la limite de 64 bits en centimes.",
+        "en": "The opening entry exceeds the 64-bit centime limit.",
+    },
+    "close_changed": {
+        "ar": "تغيرت البيانات. أعد الفحص قبل الإغلاق.",
+        "fr": "Données modifiées. Relancez le contrôle avant clôture.",
+        "en": "Data changed. Repeat the closing review.",
+    },
+    "close_mismatch": {
+        "ar": "فشلت مطابقة الأرصدة. راجع القيود.",
+        "fr": "Échec du rapprochement. Vérifiez les écritures.",
+        "en": "Reconciliation failed. Review the entries.",
+    },
+    "close_history": {
+        "ar": "تعذّر تأكيد سجل التدقيق. راجع قاعدة البيانات.",
+        "fr": "Historique incomplet. Vérifiez la base.",
+        "en": "Could not confirm the audit history. Check the database.",
+    },
+    "close_backup": {
+        "ar": "تعذّر التحقق من النسخة المحمية. راجع ملفاتها.",
+        "fr": "Vérification de la sauvegarde protégée impossible. Vérifiez les fichiers.",
+        "en": "Could not verify the protected backup. Check the backup files.",
+    },
+    "close_failed": {
+        "ar": "تعذّر إغلاق السنة.",
+        "fr": "Clôture impossible.",
+        "en": "Could not close the fiscal year.",
+    },
+    "err_duplicate_opening": {
+        "ar": "أرصدة الافتتاح المرحلة مقفلة.",
+        "fr": "Les à-nouveaux reportés sont verrouillés.",
+        "en": "The carried opening balances are locked.",
     },
     "seed_scf": {"ar": "تهيئة المخطط SCF", "fr": "Initialiser SCF", "en": "Seed SCF"},
     # Plan Comptable

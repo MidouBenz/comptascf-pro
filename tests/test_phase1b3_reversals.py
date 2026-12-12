@@ -315,14 +315,15 @@ def test_verified_migration_and_idempotence(legacy, source):
     with pytest.raises(SchemaError, match="Migration required"):
         Database(legacy)
     assert snapshot(legacy) == before
-    backup = migration.migrate(legacy)
+    backup = migration.migrate(legacy, target_version=4)
     assert snapshot(backup) == before and ".pre-v4-" in backup.name
     after = snapshot(legacy)
     assert after[0] == 4 and not after[2]["entry_reversals"]
     if source:
         assert {k: after[2][k] for k in before[2]} == before[2]
-    assert migration.migrate(legacy) is None and snapshot(legacy) == after
+    assert migration.migrate(legacy, target_version=4) is None and snapshot(legacy) == after
     assert list(legacy.parent.glob("*.pre-v4-*.bak")) == [backup]
+    migration.migrate(legacy)
     with closing(Database(legacy)) as db:
         check_guards(db.conn)
         assert inspect_schema(db.conn) == "current"
@@ -353,7 +354,7 @@ def test_v4_rollback_and_preserved_backup(legacy, source, monkeypatch):
 
     monkeypatch.setattr(migration, "_install_v4", fail)
     with pytest.raises(migration.MigrationError, match="injected v4 failure"):
-        migration.migrate(legacy)
+        migration.migrate(legacy, target_version=4)
     backup, = legacy.parent.glob("*.pre-v4-*.bak")
     assert snapshot(legacy) == snapshot(backup) == before
 

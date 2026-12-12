@@ -6,7 +6,8 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
-from app.database import AccountingValidationError, Database, prepare_entry_amounts
+from app import closing
+from app.database import AccountingValidationError, Database
 from app.money import ZERO, MoneyError, dzd_row, exact_calculation
 
 
@@ -599,106 +600,9 @@ class AccountingEngine:
             "class_totals": class_totals,
         }
 
-    @exact_calculation()
-    def close_fiscal_year(self, company_id: int, fiscal_year_id: int) -> int:
-        """Close current fiscal year, create next year, and roll over classes 1-5 + net income (120/129) into AN."""
-        fy = self.db.get_fiscal_year(fiscal_year_id)
-        if not fy or fy["company_id"] != company_id:
-            raise AccountingValidationError("Invalid fiscal year.")
-        if fy["is_closed"]:
-            raise AccountingValidationError("err_closed_year")
+    def closing_preflight(self, company_id: int, fiscal_year_id: int) -> closing.Proposal:
+        return closing.preflight(self.db, company_id, fiscal_year_id)
 
-        drafts = self.db.conn.execute(
-            "SELECT COUNT(*) AS cnt FROM entries WHERE fiscal_year_id = ? AND status = 'draft'",
-            (fiscal_year_id,),
-        ).fetchone()["cnt"]
-        if drafts > 0:
-            raise AccountingValidationError(
-                f"Cannot close fiscal year: {drafts} draft entries must be posted or deleted first."
-            )
-
-        # Compute closing balances for classes 1-5 + net result
-        bal = self._get_account_net_balances(fiscal_year_id)
-        tcr = self.get_tcr(fiscal_year_id)
-        net_result = tcr["net_result"]
-
-        # Next year dates
-        start_y = int(fy["start_date"][:4]) + 1
-        next_label = str(start_y)
-        next_start = f"{start_y}-01-01"
-        next_end = f"{start_y}-12-31"
-
-        an_lines: list[dict[str, Any]] = []
-        for code in sorted(bal.keys()):
-            if code[0] in ("1", "2", "3", "4", "5"):
-                val = bal[code]
-                if not val:
-                    continue
-                an_lines.append(
-                    {
-                        "account_code": code,
-                        "tiers_id": None,
-                        "label": f"À-nouveaux {fy['year_label']}",
-                        "debit": val if val > 0 else ZERO,
-                        "credit": -val if val < 0 else ZERO,
-                    }
-                )
-
-        if net_result:
-            if net_result > 0:
-                an_lines.append(
-                    {
-                        "account_code": "120",
-                        "tiers_id": None,
-                        "label": f"Résultat bénéficiaire {fy['year_label']}",
-                        "debit": ZERO,
-                        "credit": net_result,
-                    }
-                )
-            else:
-                an_lines.append(
-                    {
-                        "account_code": "129",
-                        "tiers_id": None,
-                        "label": f"Résultat déficitaire {fy['year_label']}",
-                        "debit": -net_result,
-                        "credit": ZERO,
-                    }
-                )
-
-        # A report balance can exceed what a single opening entry can store.
-        if len(an_lines) >= 2:
-            prepare_entry_amounts(an_lines)
-
-        existing_next = self.db.conn.execute(
-            "SELECT id FROM fiscal_years WHERE company_id = ? AND year_label = ?",
-            (company_id, next_label),
-        ).fetchone()
-        if existing_next:
-            next_fy_id = int(existing_next["id"])
-        else:
-            next_fy_id = self.db.create_fiscal_year(company_id, next_label, next_start, next_end)
-
-        an_journal = self.db.conn.execute(
-            "SELECT id FROM journals WHERE company_id = ? AND code = 'AN'",
-            (company_id,),
-        ).fetchone()
-        if not an_journal:
-            j_id = self.db.upsert_journal(company_id, "AN", "الأرصدة الافتتاحية", "À-nouveaux", "Opening Balances", "opening", "")
-        else:
-            j_id = int(an_journal["id"])
-
-        if len(an_lines) >= 2:
-            self.db.save_entry(
-                company_id=company_id,
-                fiscal_year_id=next_fy_id,
-                journal_id=j_id,
-                entry_date=next_start,
-                reference=f"AN-{next_label}",
-                description=f"À-nouveaux de clôture {fy['year_label']}",
-                lines=an_lines,
-                status="validated",
-            )
-
-        self.db.set_fiscal_year_closed(fiscal_year_id, True)
-        return next_fy_id
+    def close_fiscal_year(self, company_id: int, fiscal_year_id: int, *,
+                          confirmed: closing.Proposal | None = None) -> int:
+        return closing.close(self.db, company_id, fiscal_year_id, confirmed)
