@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -478,20 +480,45 @@ class AccountingEngine:
             "balanced": total_actif_net == total_passif,
         }
 
+    @staticmethod
+    def g50_periods(fy: dict[str, Any]) -> list[date]:
+        """First day of each calendar month intersecting the fiscal year."""
+        start = date.fromisoformat(fy["start_date"])
+        end = date.fromisoformat(fy["end_date"])
+        periods = []
+        for year in range(start.year, end.year + 1):
+            first = start.month if year == start.year else 1
+            last = end.month if year == end.year else 12
+            periods.extend(date(year, m, 1) for m in range(first, last + 1))
+        return periods
+
     @exact_calculation()
     def get_g50_summary(
         self,
         fiscal_year_id: int,
         month: int | None = None,
     ) -> dict[str, Any]:
-        """Compute Algerian G50 Tax & VAT monthly declaration summary."""
+        """Report the fiscal year or one uniquely identifiable calendar month."""
+        if month is not None and (type(month) is not int or not 1 <= month <= 12):
+            raise AccountingValidationError("G50 month must be an integer from 1 to 12.")
         fy = self.db.get_fiscal_year(fiscal_year_id)
         if not fy:
             return {"rows": [], "totals": {}}
 
-        lines = self._fetch_posted_lines(fiscal_year_id, include_drafts=False)
-        monthly: dict[int, dict[str, Decimal]] = {
-            m: {
+        periods = self.g50_periods(fy)
+        cutoff = fy["end_date"]
+        if month is not None:
+            matches = [i for i, period in enumerate(periods) if period.month == month]
+            if len(matches) != 1:
+                raise AccountingValidationError("G50 month must occur exactly once in the fiscal year.")
+            periods = periods[:matches[0] + 1]
+            selected = periods[-1]
+            last_day = monthrange(selected.year, month)[1]
+            cutoff = min(cutoff, selected.replace(day=last_day).isoformat())
+
+        lines = self._fetch_posted_lines(fiscal_year_id, from_date=fy["start_date"], to_date=cutoff)
+        monthly = {
+            period: {
                 "tva_collected": ZERO,
                 "tva_ded_immo": ZERO,
                 "tva_ded_goods": ZERO,
@@ -503,55 +530,44 @@ class AccountingEngine:
                 "other_taxes": ZERO,
                 "total_due": ZERO,
             }
-            for m in range(1, 13)
+            for period in periods
         }
 
-        prior_44567_opening = ZERO
         for ln in lines:
-            if ln["journal_type"] == "opening" and ln["account_code"] == "44567":
-                prior_44567_opening += ln["debit"] - ln["credit"]
-                continue
-            try:
-                m_idx = int(ln["entry_date"][5:7])
-            except (ValueError, IndexError):
-                continue
-            if m_idx not in monthly:
-                continue
+            period = date.fromisoformat(ln["entry_date"]).replace(day=1)
+            d = monthly[period]
             code = ln["account_code"]
-            if code.startswith("4457"):
-                monthly[m_idx]["tva_collected"] += ln["credit"] - ln["debit"]
+            if ln["journal_type"] == "opening" and code == "44567":
+                d["tva_precompte_in"] += ln["debit"] - ln["credit"]
+            elif code.startswith("4457"):
+                d["tva_collected"] += ln["credit"] - ln["debit"]
             elif code == "44562":
-                monthly[m_idx]["tva_ded_immo"] += ln["debit"] - ln["credit"]
+                d["tva_ded_immo"] += ln["debit"] - ln["credit"]
             elif code.startswith("44566"):
-                monthly[m_idx]["tva_ded_goods"] += ln["debit"] - ln["credit"]
+                d["tva_ded_goods"] += ln["debit"] - ln["credit"]
             elif code.startswith("442"):
-                monthly[m_idx]["irg_salaires"] += ln["credit"] - ln["debit"]
+                d["irg_salaires"] += ln["credit"] - ln["debit"]
             elif code.startswith("444"):
-                monthly[m_idx]["ibs"] += ln["credit"] - ln["debit"]
+                d["ibs"] += ln["credit"] - ln["debit"]
             elif code.startswith("447"):
-                monthly[m_idx]["other_taxes"] += ln["credit"] - ln["debit"]
+                d["other_taxes"] += ln["credit"] - ln["debit"]
 
-        running_precompte = max(ZERO, prior_44567_opening)
+        running_precompte = ZERO
         rows: list[dict[str, Any]] = []
-        for m_idx in range(1, 13):
-            d = monthly[m_idx]
-            d["tva_precompte_in"] = running_precompte
-            net_tva = d["tva_collected"] - d["tva_ded_immo"] - d["tva_ded_goods"] - running_precompte
-            if net_tva >= 0:
-                d["tva_net_payable"] = net_tva
-                d["tva_credit_out"] = ZERO
-                running_precompte = ZERO
-            else:
-                d["tva_net_payable"] = ZERO
-                d["tva_credit_out"] = -net_tva
-                running_precompte = -net_tva
+        for period, d in monthly.items():
+            # Apply opening adjustments once, in their own month, never retroactively.
+            d["tva_precompte_in"] = max(ZERO, running_precompte + d["tva_precompte_in"])
+            net_tva = d["tva_collected"] - d["tva_ded_immo"] - d["tva_ded_goods"] - d["tva_precompte_in"]
+            d["tva_net_payable"] = max(ZERO, net_tva)
+            d["tva_credit_out"] = max(ZERO, -net_tva)
+            running_precompte = d["tva_credit_out"]
 
             d["irg_salaires"] = max(ZERO, d["irg_salaires"])
             d["ibs"] = max(ZERO, d["ibs"])
             d["other_taxes"] = max(ZERO, d["other_taxes"])
             d["total_due"] = d["tva_net_payable"] + d["irg_salaires"] + d["ibs"] + d["other_taxes"]
-            if month is None or month == m_idx:
-                rows.append({"month": m_idx, **d})
+            if month is None or month == period.month:
+                rows.append({"month": period.month, "period": period.isoformat()[:7], **d})
 
         totals = {
             "tva_collected": sum((r["tva_collected"] for r in rows), ZERO),
@@ -562,7 +578,7 @@ class AccountingEngine:
             "ibs": sum((r["ibs"] for r in rows), ZERO),
             "other_taxes": sum((r["other_taxes"] for r in rows), ZERO),
             "total_due": sum((r["total_due"] for r in rows), ZERO),
-            "ending_credit": running_precompte,
+            "ending_credit": rows[-1]["tva_credit_out"],
         }
         return {"rows": rows, "totals": totals}
 

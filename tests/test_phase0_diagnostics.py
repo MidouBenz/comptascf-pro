@@ -158,7 +158,6 @@ def test_iss004_year_closing_preserves_tiers_balances(isolated_env):
     assert tiers_on_411.get(c2) == pytest.approx(25000.0)
 
 
-@pytest.mark.xfail(strict=True, reason="ISS-005: get_g50_summary(month=1) leaks December ending_credit.")
 def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
     db, engine, cid, fy_id, journals = isolated_env
     # Month 1: Deductible VAT 19,000 -> Credit 19,000
@@ -170,11 +169,12 @@ def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
         "FA-1",
         "Purchase Jan",
         [
-            {"account_code": "607", "debit": 100000.0, "credit": 0.0},
-            {"account_code": "44566", "debit": 19000.0, "credit": 0.0},
-            {"account_code": "401", "debit": 0.0, "credit": 119000.0},
+            {"account_code": "607", "debit": 100000, "credit": 0},
+            {"account_code": "44566", "debit": 19000, "credit": 0},
+            {"account_code": "401", "debit": 0, "credit": 119000},
         ],
     )
+    before = engine.get_g50_summary(fy_id, month=1)
     # Month 12: Collected VAT 50,000 -> consumes credit and owes 31,000, ending_credit becomes 0
     db.save_entry(
         cid,
@@ -184,15 +184,21 @@ def test_iss005_g50_monthly_ending_credit_isolated(isolated_env):
         "FV-12",
         "Sale Dec",
         [
-            {"account_code": "411", "debit": 313157.89, "credit": 0.0},
-            {"account_code": "700", "debit": 0.0, "credit": 263157.89},
-            {"account_code": "4457", "debit": 0.0, "credit": 50000.0},
+            {"account_code": "411", "debit": "313157.89", "credit": 0},
+            {"account_code": "700", "debit": 0, "credit": "263157.89"},
+            {"account_code": "4457", "debit": 0, "credit": 50000},
         ],
     )
     jan = engine.get_g50_summary(fy_id, month=1)
-    assert jan["rows"][0]["tva_credit_out"] == pytest.approx(19000.0)
+    assert jan["rows"][0]["tva_credit_out"] == Decimal("19000.00")
     # Expected: January's ending_credit should be 19,000, NOT December's 0.0
-    assert jan["totals"]["ending_credit"] == pytest.approx(19000.0)
+    assert jan["totals"]["ending_credit"] == Decimal("19000.00")
+    assert jan == before
+    dec = engine.get_g50_summary(fy_id, month=12)
+    assert dec["rows"][0]["tva_precompte_in"] == Decimal("19000.00")
+    assert dec["totals"]["tva_net_payable"] == Decimal("31000.00")
+    assert dec["totals"]["ending_credit"] == Decimal("0.00")
+    assert engine.get_g50_summary(fy_id)["totals"]["ending_credit"] == Decimal("0.00")
 
 
 def test_iss006_excel_import_is_atomic(isolated_env, tmp_path: Path):
