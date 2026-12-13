@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from app.chart_policy import historical_details
 from app.backup import BackupService
 from app.context import require_year
 from app.database import AccountingValidationError, _atomic_write, _valid_date
@@ -87,7 +88,7 @@ def _records(conn, source):
 
 
 def _balances(db, company, fy, records):
-    accounts = {a["code"]: a for a in db.get_accounts(company, only_detail=True)}
+    accounts = {a["code"]: a for a in historical_details(db.get_accounts(company))}
     parties = {t["id"] for t in db.get_tiers(company)}
     journals = {j["id"] for j in db.get_journals(company)}
     drafts = sum(e["status"] == "draft" for e, _ in records)
@@ -180,6 +181,10 @@ def close(db, company, source, confirmed=None):
     plan = preflight(db, company, source)
     if confirmed is not None and confirmed != plan:
         raise ClosingError("close_changed")
+    # Historical preflight shows all positions. Rollover is a new posting.
+    for code, _, _ in plan.balances:
+        if not db.get_account(company, code)["is_active"]:
+            raise ClosingError("close_account", code)
     backup = BackupService(db.db_path).pre_closing()
     if _revision(db.conn) != plan.revision:
         raise ClosingError("close_changed")

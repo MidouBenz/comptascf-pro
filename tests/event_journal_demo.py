@@ -35,7 +35,8 @@ def team(folder):
 
 def voucher(f):
     return (1, 1, f.od, "2026-04-15", [dict(account_code="512", debit="7.23"),
-                                      dict(account_code="101", credit="7.23")])
+                                      dict(account_code="101", credit="7.23")],
+            "SYN-723", "Synthetic capital contribution", "2026-04-15")
 
 
 def exercise(f):

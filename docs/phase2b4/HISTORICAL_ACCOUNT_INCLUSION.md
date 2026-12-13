@@ -1,0 +1,7 @@
+# G05 and S24
+
+Before correction the April D512 C101 10 fixture accepted deactivation and returned trial closing debit 0, credit 10. The company/year mismatch was already denied by Phase 2B.1. The new service refuses used master changes. A second adversarial fixture starts with the old inactive condition using a synthetic SQLite update while leaving all guards in place.
+
+Trial and closing readers now use historical_details without the active filter. The posting picker still requires active eligible detail. The ledger and its party dimensions, dashboard, TCR, Bilan and G50 use scoped movements independent of activity. There is no separate auxiliary-ledger module. Test the party ID on lines, party-level closing proposal and exact totals. The trial and ledger Qt screens feed the existing workbook and PDF rendering paths. Report source checks cover the cached totals and ledger export rows. No new edition or export controls are implied.
+
+For inactive 512, 101 and 411, test_inactive_history_and_closing checks unchanged readers, 10 on each side, exact prior audit prefix and unchanged preflight positions. Rollover is a fresh posting. Refuse a nonzero inactive destination before backup and recheck the proposal and postings under the writer. Zero-net historical movement remains included in gross period turnover. Deactivation authority and exceptional correction remain professional and security decisions.

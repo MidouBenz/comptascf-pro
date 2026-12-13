@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from weakref import WeakKeyDictionary
 
+from app import chart_policy as chart, posting_policy
 from app.audit import authorize
 from app.context import (
     DERIVE, AccountingValidationError, ContextError, identifier, require_company,
@@ -366,8 +367,15 @@ class Database:
         parent_code: str = "",
         is_tiers_required: int | None = None,
         is_active: int = 1,
+        *, expected_revision=None, create_only=False,
     ) -> None:
-        if parent_code.strip():
+        chart.validate_code(code)
+        if expected_revision is not None:
+            chart.check(expected_revision == chart.revision(self.conn, company_id), "err_chart_stale")
+        if create_only:
+            chart.check(not self.get_account(company_id, code), "err_chart_duplicate")
+        if parent_code:
+            chart.check(type(parent_code) is str and parent_code == parent_code.strip(), "err_chart_parent")
             self._check_account_link(company_id, parent_code)
         self._upsert_account(company_id, code, label_ar, label_fr, label_en, account_type, normal_side,
                              parent_code, is_tiers_required, is_active)
@@ -384,17 +392,24 @@ class Database:
         parent_code: str = "",
         is_tiers_required: int | None = None,
         is_active: int = 1,
+        *, batch_accounts=None,
     ) -> None:
         require_company(self.conn, company_id)
-        code = code.strip()
-        if not code or not code[0].isdigit() or int(code[0]) not in range(1, 8):
-            raise AccountingValidationError("Account code must start with a digit from 1 to 7 (SCF).")
+        chart.check_master(code, account_type, parent_code, is_tiers_required)
         class_num = int(code[0])
-        if is_tiers_required is None:
-            old = self.get_account(company_id, code)
-            is_tiers_required = old["is_tiers_required"] if old else 0
-        if is_tiers_required not in (0, 1):
-            raise AccountingValidationError("err_party_flag")
+        old = self.get_account(company_id, code)
+        accounts = batch_accounts if batch_accounts is not None else {
+            a["code"]: a for a in self.get_accounts(company_id)}
+        is_tiers_required = chart.party_policy(company_id, code, parent_code, is_tiers_required, accounts,
+                                               legacy_links=batch_accounts is not None)
+        chart.check(is_active in (0, 1), "err_account_invalid")
+        proposed = dict(code=code, label_ar=label_ar.strip(), label_fr=label_fr.strip(),
+                        label_en=label_en.strip(), class_num=class_num, parent_code=parent_code,
+                        account_type=account_type, normal_side=normal_side,
+                        is_tiers_required=is_tiers_required, is_active=is_active)
+        if old and old["is_tiers_required"] and not is_tiers_required:
+            chart.check(code not in chart.used_codes(self.conn, company_id), "err_party_configuration")
+        chart.check_change(self.conn, old, proposed)
         if account_type not in ("detail", "summary") or normal_side not in ("D", "C"):
             raise AccountingValidationError("Invalid account type or normal side.")
         if account_type == "summary" and self.conn.execute(
@@ -434,20 +449,13 @@ class Database:
         )
 
     @_atomic_write
-    def delete_account(self, company_id: int, code: str) -> None:
+    def delete_account(self, company_id: int, code: str, *, expected_revision=None) -> None:
         if not self.get_account(company_id, code):
             raise ContextError()
-        used = self.conn.execute(
-            """
-            SELECT 1 FROM entry_lines el
-            JOIN entries e ON e.id = el.entry_id
-            WHERE e.company_id = ? AND el.account_code = ?
-            LIMIT 1
-            """,
-            (company_id, code.strip()),
-        ).fetchone()
-        if used:
-            raise AccountingValidationError(f"Account {code} is used in existing entries and cannot be deleted.")
+        chart.validate_code(code)
+        if expected_revision is not None:
+            chart.check(expected_revision == chart.revision(self.conn, company_id), "err_chart_stale")
+        chart.check(not chart.dependencies(self.conn, company_id, code), "err_chart_used")
         self.conn.execute("DELETE FROM accounts WHERE company_id = ? AND code = ?", (company_id, code.strip()))
 
     def _check_account_link(self, company_id, code):
@@ -614,6 +622,9 @@ class Database:
         if counterpart_account:
             counterpart_account = self._check_account_link(company_id, counterpart_account)
         code = code.strip().upper()
+        chart.check(not self.conn.execute("""SELECT 1 FROM journals j JOIN entries e ON e.journal_id=j.id
+            WHERE j.company_id=? AND j.code=? AND j.journal_type IS NOT ?""",
+            (company_id, code, journal_type)).fetchone(), "err_chart_used")
         self.conn.execute(
             """
             INSERT INTO journals(company_id, code, name_ar, name_fr, name_en, journal_type, counterpart_account)
@@ -668,11 +679,14 @@ class Database:
     def _check_line_owners(
         self, company_id: int, lines: list[dict[str, Any]], *, historical_inverse: bool = False
     ) -> None:
-        accounts = {a["code"]: a for a in self.get_accounts(company_id, only_detail=True)}
+        accounts = {a["code"]: a for a in self.get_accounts(company_id)}
         for line in lines:
             code = line["account_code"]
-            if code not in accounts:
+            if (type(code) is not str or code not in accounts or accounts[code]["account_type"] != "detail"
+                    or accounts[code]["is_active"] != 1):
                 raise AccountingValidationError(f"err_account_invalid:{code}")
+            if not historical_inverse:
+                chart.eligible(accounts[code], accounts, company_id)
             party = line.get("tiers_id")
             if missing_party(accounts[code], party) and not historical_inverse:
                 raise LinePartyError("err_party_required", line["line_no"], code)
@@ -723,11 +737,13 @@ class Database:
         for number, line in enumerate(clean_lines, start=1):
             line.update(
                 line_no=number,
-                account_code=str(line.get("account_code", "")).strip(),
+                account_code=line.get("account_code", ""),
                 tiers_id=None if line.get("tiers_id") == "" else line.get("tiers_id"),
                 label=str(line.get("label") or description or "").strip(),
             )
         self._check_line_owners(company_id, clean_lines)
+        if posting_policy.is_opening(journal):
+            posting_policy.positions(journal, clean_lines)
 
         if entry_id is None:
             entry_number = self._next_entry_number(fiscal_year_id, journal["code"], fy["year_label"])
@@ -939,6 +955,8 @@ class Database:
             raise AccountingValidationError("err_invalid_posting")
         if to_centimes(entry["total_debit"]) != total or to_centimes(entry["total_credit"]) != total:
             raise AccountingValidationError("Stored entry totals disagree with its lines.")
+        if not historical and posting_policy.is_opening(context[1]):
+            posting_policy.positions(context[1], entry["lines"])
         return context
 
     @scoped_read

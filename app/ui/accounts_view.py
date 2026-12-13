@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import chart_policy as chart
+from app.context import snapshot
 from app.database import AccountingValidationError, Database
 from app.exporters import export_table_to_excel
 from app.i18n import is_rtl, tr
@@ -68,10 +70,20 @@ class AccountDialog(QDialog):
         form.addRow(tr("label_ar", lang) + " *:", self.ar_edit)
         form.addRow(tr("label_fr", lang) + " *:", self.fr_edit)
         form.addRow(tr("label_en", lang) + ":", self.en_edit)
-        form.addRow("Parent Code:", self.parent_edit)
+        form.addRow(tr("chart_parent", lang), self.parent_edit)
         form.addRow(tr("account_type", lang) + ":", self.type_combo)
         form.addRow(tr("normal_side", lang) + ":", self.side_combo)
         form.addRow("", self.tiers_chk)
+        self.active = QCheckBox(tr("chart_active", lang))
+        self.active.setChecked(not data or bool(data.get("is_active", 1)))
+        form.addRow("", self.active)
+        if not data:
+            def inherit(code):
+                required = code.startswith(chart.MANDATORY)
+                if required:
+                    self.tiers_chk.setChecked(True)
+                self.tiers_chk.setEnabled(not required)
+            self.code_edit.textChanged.connect(inherit)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self.accept)
@@ -181,12 +193,12 @@ class AccountsView(QWidget):
         bar.addWidget(self.exp_acc_btn)
         acc_lay.addLayout(bar)
 
-        self.acc_table = QTableWidget(0, 7)
+        self.acc_table = QTableWidget(0, 13)
         self.acc_table.setAlternatingRowColors(True)
         self.acc_table.verticalHeader().setVisible(False)
         self.acc_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.acc_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.acc_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.acc_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.acc_table.doubleClicked.connect(self._edit_account)
         acc_lay.addWidget(self.acc_table)
         self.tabs.addTab(acc_tab, "")
@@ -279,6 +291,8 @@ class AccountsView(QWidget):
             tr("account_class", self.lang),
             tr("account_type", self.lang),
             tr("normal_side", self.lang),
+            *(tr(k, self.lang) for k in ("chart_parent", "chart_active", "chart_post", "tiers_required",
+                                         "chart_used", "chart_source")),
         ])
 
         cur_tf = self.tiers_filter.currentData()
@@ -315,11 +329,28 @@ class AccountsView(QWidget):
             return
         cls = self.class_combo.currentData()
         search = self.acc_search.text()
-        accs = self.db.get_accounts(self.company_id, class_num=cls, search=search)
+        self.setLayoutDirection(Qt.RightToLeft if is_rtl(self.lang) else Qt.LeftToRight)
+        with snapshot(self.db.conn):
+            self._chart_revision = chart.revision(self.db.conn, self.company_id)
+            used = chart.used_codes(self.db.conn, self.company_id)
+            accounts = {a["code"]: a for a in self.db.get_accounts(self.company_id)}
+            accs = self.db.get_accounts(self.company_id, class_num=cls, search=search)
+        self.acc_table.clearSelection()
+        self.acc_table.setCurrentCell(-1, -1)
         self.acc_table.setRowCount(len(accs))
         for r, a in enumerate(accs):
             t_lbl = tr("detail", self.lang) if a["account_type"] == "detail" else tr("summary", self.lang)
             s_lbl = tr("debit_side", self.lang) if a["normal_side"] == "D" else tr("credit_side", self.lang)
+            code = a["code"]
+            try:
+                chart.eligible(a, accounts, self.company_id)
+                posting = "chart_eligible"
+            except AccountingValidationError:
+                posting = "no"
+            source = "v7" if code in chart.SEED else tr("chart_local", self.lang)
+            if (code.startswith(chart.REVIEW) or code not in chart.SEED or
+                    tuple(a[k] for k in chart.FIELDS) != chart.SEED[code]):
+                source += " · " + tr("chart_review", self.lang)
             vals = [
                 a["code"],
                 a["label_ar"],
@@ -328,6 +359,12 @@ class AccountsView(QWidget):
                 str(a["class_num"]),
                 t_lbl,
                 s_lbl,
+                a["parent_code"] or "—",
+                tr("yes" if a["is_active"] else "no", self.lang),
+                tr(posting, self.lang),
+                tr("yes" if a["is_tiers_required"] else "no", self.lang),
+                tr("yes" if code in used else "no", self.lang),
+                source,
             ]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
@@ -338,6 +375,7 @@ class AccountsView(QWidget):
                 self.acc_table.setItem(r, c, it)
 
     def _add_account(self) -> None:
+        revision = self._chart_revision
         dlg = AccountDialog(self.lang, parent=self)
         if accepted(self, dlg):
             try:
@@ -350,7 +388,8 @@ class AccountsView(QWidget):
                     dlg.type_combo.currentData(),
                     dlg.side_combo.currentData(),
                     dlg.parent_edit.text(),
-                    1 if dlg.tiers_chk.isChecked() else 0,
+                    int(dlg.tiers_chk.isChecked()), int(dlg.active.isChecked()),
+                    expected_revision=revision, create_only=True,
                 )
                 self.refresh_accounts()
             except AccountingValidationError as exc:
@@ -364,6 +403,7 @@ class AccountsView(QWidget):
         acc = self.db.get_account(self.company_id, code)
         if not acc:
             return
+        revision = self._chart_revision
         dlg = AccountDialog(self.lang, acc, parent=self)
         if accepted(self, dlg):
             try:
@@ -376,7 +416,8 @@ class AccountsView(QWidget):
                     dlg.type_combo.currentData(),
                     dlg.side_combo.currentData(),
                     dlg.parent_edit.text(),
-                    1 if dlg.tiers_chk.isChecked() else 0,
+                    int(dlg.tiers_chk.isChecked()), int(dlg.active.isChecked()),
+                    expected_revision=revision,
                 )
                 self.refresh_accounts()
             except AccountingValidationError as exc:
@@ -388,7 +429,7 @@ class AccountsView(QWidget):
             return
         code = self.acc_table.item(row, 0).text()
         try:
-            self.db.delete_account(self.company_id, code)
+            self.db.delete_account(self.company_id, code, expected_revision=self._chart_revision)
             self.refresh_accounts()
         except AccountingValidationError as exc:
             QMessageBox.warning(self, tr("error", self.lang), tr(str(exc), self.lang))

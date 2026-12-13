@@ -1,0 +1,179 @@
+version,code,level,meaning,source,seeded,review
+SCF-03/2009-phase2a.1,10,framework,"Capital, réserves et assimilées","SCF-03 p39 §312-1, §312-2 p39, list p40, operations 10 pp45–46, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,101,proposed nomenclature,"Capital émis ou capital social ou fonds de dotation, ou fonds d’exploitation","SCF-03 p39 §312-1, §312-2 p39, list p40, operations 10 pp45–46, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,103,proposed nomenclature,premium,"SCF-03 pp40,45–46 via Phase 2A 03 row 104",no,Review with legacy 104 and 106
+SCF-03/2009-phase2a.1,104,proposed nomenclature,Ecart d’évaluation,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 10 pp45–46, model pp24–25/28–29",yes,code meaning conflict
+SCF-03/2009-phase2a.1,106,proposed nomenclature,"Réserves (légale, statutaire, ordinaire, réglementée)","SCF-03 p39 §312-1, §312-2 p39, list p40, operations 10 pp45–46, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,11,framework,Report à nouveau,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 11 pp46, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,110,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 11 pp46, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,119,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 11 pp46, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,12,framework,Résultat de l’exercice,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 12 pp46, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,120,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 12 pp46, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,129,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 12 pp46, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,13,framework,Produits et charges différés hors cycle d’exploitation,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 13 pp46–47, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,131,proposed nomenclature,Subventions d'équipement,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 13 pp46–47, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,14,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 1,no,No automatic activation
+SCF-03/2009-phase2a.1,15,framework,Provisions pour charges – passifs non courants,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 15 pp47, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,151,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 15 pp47, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,158,proposed nomenclature,Autres provisions pour charges - passifs non courants,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 15 pp47, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,16,framework,Emprunts et dettes assimilés,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 16 pp48, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,164,proposed nomenclature,Emprunts auprès des établissements de crédit,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 16 pp48, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,165,proposed nomenclature,Dépôts et cautionnements reçus,"SCF-03 p39 §312-1, §312-2 p39, list p40, operations 16 pp48, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,17,framework,participation debt,SCF-03 pp39–45 via Phase 2A 01 class 1,no,No automatic activation
+SCF-03/2009-phase2a.1,18,framework,liaison,SCF-03 pp39–45 via Phase 2A 01 class 1,no,No automatic activation
+SCF-03/2009-phase2a.1,19,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 1,no,No automatic activation
+SCF-03/2009-phase2a.1,20,framework,Immobilisations incorporelles,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 20 pp49, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,204,proposed nomenclature,Logiciels informatiques et assimilés,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 20 pp49, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,207,proposed nomenclature,Ecart d’acquisition,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 20 pp49, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,21,framework,Immobilisations corporelles,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,211,proposed nomenclature,Terrains,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,213,proposed nomenclature,Constructions,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,215,proposed nomenclature,"Installations techniques, matériel et outillage industriels","SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,218,proposed nomenclature,Autres immobilisations corporelles,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,2182,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,2183,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 21 pp49–51, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,22,framework,concession,SCF-03 pp39–45 via Phase 2A 01 class 2,no,No automatic activation
+SCF-03/2009-phase2a.1,23,framework,Immobilisations en cours,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 23 pp51–52, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,232,proposed nomenclature,Immobilisations corporelles en cours,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 23 pp51–52, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,24,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 2,no,No automatic activation
+SCF-03/2009-phase2a.1,25,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 2,no,No automatic activation
+SCF-03/2009-phase2a.1,26,framework,Participations et créances rattachées à des participations,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 26 pp52, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,261,proposed nomenclature,Titres de filiales,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 26 pp52, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,27,framework,Autres immobilisations financières,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 27 pp52–53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,275,proposed nomenclature,Dépôts et cautionnements versés,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 27 pp52–53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,28,framework,Amortissement des immobilisations,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,2804,proposed nomenclature,Amortissement des logiciels informatiques et assimilés,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,2813,proposed nomenclature,Amortissement constructions,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,2815,proposed nomenclature,Amortissement installations techniques,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,28182,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,28183,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p41, operations 28 pp53, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,29,framework,impairment,SCF-03 pp39–45 via Phase 2A 01 class 2,no,No automatic activation
+SCF-03/2009-phase2a.1,30,framework,Stocks de marchandises,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 30 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,300,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 30 pp53–54, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,31,framework,Matières premières et fournitures,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 31 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,310,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 31 pp53–54, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,32,framework,Autres approvisionnements,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 32 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,321,proposed nomenclature,Matières consommables,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 32 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,322,proposed nomenclature,Fournitures consommables,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 32 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,33,framework,goods in progress,SCF-03 pp39–45 via Phase 2A 01 class 3,no,No automatic activation
+SCF-03/2009-phase2a.1,34,framework,services in progress,SCF-03 pp39–45 via Phase 2A 01 class 3,no,No automatic activation
+SCF-03/2009-phase2a.1,35,framework,Stocks de produits,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 35 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,355,proposed nomenclature,Produits finis,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 35 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,36,framework,recovered stock,SCF-03 pp39–45 via Phase 2A 01 class 3,no,No automatic activation
+SCF-03/2009-phase2a.1,37,framework,outside stock,SCF-03 pp39–45 via Phase 2A 01 class 3,no,No automatic activation
+SCF-03/2009-phase2a.1,38,framework,Achats stockés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 38 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,380,proposed nomenclature,Marchandises stockées,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 38 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,381,proposed nomenclature,Matières premières et fournitures stockées,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 38 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,382,proposed nomenclature,Autres approvisionnements stockés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 38 pp53–54, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,39,framework,Pertes de valeur sur stocks et encours,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 39 pp54–55, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,390,proposed nomenclature,Pertes de valeur sur stocks de marchandises,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 39 pp54–55, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,40,framework,Fournisseurs et comptes rattachés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 40 pp55, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,401,proposed nomenclature,Fournisseurs de stocks et services,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 40 pp55, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,404,proposed nomenclature,Fournisseurs d'immobilisations,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 40 pp55, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,408,proposed nomenclature,Fournisseurs factures non parvenues,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 40 pp55, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,409,proposed nomenclature,"Fournisseurs - débiteurs : avances et acomptes versés, RRR à obtenir, autres créances","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 40 pp55, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,41,framework,Clients et comptes rattachés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 41 pp55–56, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,411,proposed nomenclature,Clients,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 41 pp55–56, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,416,proposed nomenclature,Clients douteux,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 41 pp55–56, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,418,proposed nomenclature,Clients - produits non encore facturés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 41 pp55–56, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,419,proposed nomenclature,"Clients créditeurs, avances reçues, RRR à accorder et autres avoirs à établir","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 41 pp55–56, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,42,framework,Personnel et comptes rattachés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 42 pp56–57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,421,proposed nomenclature,"Personnel, rémunérations dues","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 42 pp56–57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,425,proposed nomenclature,"Personnel, avances et acomptes accordés","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 42 pp56–57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,43,framework,Organismes sociaux et comptes rattachés,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 43 pp57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,431,proposed nomenclature,Sécurité sociale,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 43 pp57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,432,proposed nomenclature,Autres organismes sociaux,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 43 pp57, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,44,framework,"Etat, collectivités publiques, organismes internationaux et comptes rattachés","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,442,proposed nomenclature,"Etat, impôts et taxes recouvrables sur des tiers","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,444,proposed nomenclature,"Etat, impôts sur les résultats","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,445,proposed nomenclature,"Etat, taxes sur le chiffre d’affaires","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,44562,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,44566,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,44567,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,4457,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,4458,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,447,proposed nomenclature,"Autres impôts, taxes et versements assimilés","SCF-03 p39 §312-1, §312-2 p39, list p42, operations 44 pp57–58, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,45,framework,Groupe et associés,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 45 pp58, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,455,proposed nomenclature,"Associés, comptes courants","SCF-03 p39 §312-1, §312-2 p39, list p43, operations 45 pp58, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,46,framework,Débiteurs divers et créditeurs divers,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 46 pp59, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,467,proposed nomenclature,Autres comptes débiteurs ou créditeurs,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 46 pp59, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,47,framework,suspense,SCF-03 pp39–45 via Phase 2A 01 class 4,no,No automatic activation
+SCF-03/2009-phase2a.1,48,framework,Charges ou produits constatés d’avance et provisions,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 48 pp59, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,486,proposed nomenclature,Charges constatées d'avance,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 48 pp59, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,487,proposed nomenclature,Produits constatés d'avance,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 48 pp59, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,49,framework,Pertes de valeur sur comptes de tiers,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 49 pp60, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,491,proposed nomenclature,Pertes de valeur sur comptes de clients,"SCF-03 p39 §312-1, §312-2 p39, list p43, operations 49 pp60, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,50,framework,Valeurs mobilières de placement,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 50 pp60, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,503,proposed nomenclature,Autres actions ou titres conférant un droit de propriété,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 50 pp60, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,51,framework,"Banques, établissements financiers et assimilés","SCF-03 p39 §312-1, §312-2 p40, list p43, operations 51 pp60–61, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,512,proposed nomenclature,Banques comptes courants,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 51 pp60–61, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,517,proposed nomenclature,Autres organismes financiers,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 51 pp60–61, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,519,proposed nomenclature,Concours bancaires courants,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 51 pp60–61, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,52,framework,derivatives,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,53,framework,Caisse,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 53 pp61, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,530,local extension,Subdivision locale non énumérée sous ce numéro,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 53 pp61, model pp24–25/28–29",yes,entity choice
+SCF-03/2009-phase2a.1,54,framework,advances/accreditives,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,55,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,56,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,57,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,58,framework,Virements internes,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 58 pp61, model pp24–25/28–29",yes,aligned in substance
+SCF-03/2009-phase2a.1,581,proposed nomenclature,Virements de fonds,"SCF-03 p39 §312-1, §312-2 p40, list p43, operations 58 pp61, model pp24–25/28–29",yes,review scope or routing
+SCF-03/2009-phase2a.1,59,framework,impairment,SCF-03 pp39–45 via Phase 2A 01 class 5,no,No automatic activation
+SCF-03/2009-phase2a.1,60,framework,Achats consommés,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,600,proposed nomenclature,Achats de marchandises vendues,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,601,proposed nomenclature,Matières premières,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,602,proposed nomenclature,Autres approvisionnements,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,605,proposed nomenclature,"Achats de matériels, équipements et travaux","SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,607,proposed nomenclature,Achats non stockés de matières et fournitures,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 60 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,61,framework,Services extérieurs,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 61 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,613,proposed nomenclature,Locations,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 61 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,615,proposed nomenclature,"Entretien, réparations et maintenance","SCF-03 p39 §312-1, §312-3 p40, list p43, operations 61 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,616,proposed nomenclature,Primes d'assurances,"SCF-03 p39 §312-1, §312-3 p40, list p43, operations 61 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,62,framework,Autres services extérieurs,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,622,proposed nomenclature,Rémunérations d'intermédiaires et honoraires,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,623,proposed nomenclature,"Publicité, publication, relations publiques","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,624,proposed nomenclature,Transports de biens et transport collectif du personnel,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,625,proposed nomenclature,"Déplacements, missions et réceptions","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,626,proposed nomenclature,Frais postaux et de télécommunications,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,627,proposed nomenclature,Services bancaires et assimilés,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 62 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,63,framework,Charges de personnel,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 63 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,631,proposed nomenclature,Rémunérations du personnel,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 63 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,635,proposed nomenclature,Cotisations aux organismes sociaux,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 63 pp62, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,64,framework,"Impôts, taxes et versements assimilés","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 64 pp62–63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,642,proposed nomenclature,Impôts et taxes non récupérables sur chiffre d’affaires,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 64 pp62–63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,645,proposed nomenclature,Autres impôts et taxes (hors impôts sur les résultats),"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 64 pp62–63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,65,framework,Autres charges opérationnelles,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 65 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,652,proposed nomenclature,Moins-values sur sortie d’actifs immobilisés non financiers,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 65 pp63, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,657,proposed nomenclature,Charges exceptionnelles de gestion courante,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 65 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,66,framework,Charges financières,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 66 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,661,proposed nomenclature,Charges d'intérêts,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 66 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,666,proposed nomenclature,Pertes de change,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 66 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,67,framework,extraordinary expenses,SCF-03 pp39–45 via Phase 2A 01 class 6,no,No automatic activation
+SCF-03/2009-phase2a.1,68,framework,"Dotations aux amortissements, provisions et pertes de valeur","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 68 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,681,proposed nomenclature,"Dotations aux amortissements, provisions et pertes de valeur, actifs non courants","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 68 pp63, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,685,proposed nomenclature,"Dotations aux amortissements, provisions et pertes de valeur, actifs courants","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 68 pp63, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,69,framework,Impôts sur les résultats et assimilés,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 69 pp63, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,695,proposed nomenclature,Impôts sur les bénéfices basés sur le résultat des activités ordinaires,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 69 pp63, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,70,framework,"Ventes de marchandises, de produits fabriqués, de prestations de services et produits annexes","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 70 pp64, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,700,proposed nomenclature,Ventes de marchandises,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 70 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,701,proposed nomenclature,Ventes de produits finis,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 70 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,706,proposed nomenclature,Autres prestations de services,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 70 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,709,proposed nomenclature,"Rabais, remises et ristournes accordés","SCF-03 p39 §312-1, §312-3 p40, list p44, operations 70 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,71,unlisted,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 7,no,No automatic activation
+SCF-03/2009-phase2a.1,72,framework,Production stockée ou déstockée,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 72 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,724,proposed nomenclature,Variation de stocks de produits,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 72 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,73,framework,Production immobilisée,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 73 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,732,proposed nomenclature,Production immobilisée d'actifs corporels,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 73 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,74,framework,Subventions d’exploitation,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 74 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,748,proposed nomenclature,Autres subventions d'exploitation,"SCF-03 p39 §312-1, §312-3 p40, list p44, operations 74 pp64, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,75,framework,Autres produits opérationnels,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 75 pp64–65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,752,proposed nomenclature,Plus-values sur sorties d’actifs immobilisés non financiers,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 75 pp64–65, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,758,proposed nomenclature,Autres produits de gestion courante,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 75 pp64–65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,76,framework,Produits financiers,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 76 pp65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,762,proposed nomenclature,Revenus des actifs financiers,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 76 pp65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,766,proposed nomenclature,Gains de change,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 76 pp65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,77,framework,extraordinary income,SCF-03 pp39–45 via Phase 2A 01 class 7,no,No automatic activation
+SCF-03/2009-phase2a.1,78,framework,Reprises sur pertes de valeur et provisions,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 78 pp65, model pp26/30",yes,aligned in substance
+SCF-03/2009-phase2a.1,781,proposed nomenclature,Reprises d’exploitation sur pertes de valeur et provisions - actifs non courants,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 78 pp65, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,785,proposed nomenclature,Reprises d’exploitation sur pertes de valeur et provisions - actifs courants,"SCF-03 p39 §312-1, §312-3 p40, list p45, operations 78 pp65, model pp26/30",yes,review scope or routing
+SCF-03/2009-phase2a.1,79,available,No designation assigned here,SCF-03 pp39–45 via Phase 2A 01 class 7,no,No automatic activation
