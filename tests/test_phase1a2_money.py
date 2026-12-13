@@ -25,7 +25,7 @@ def books(tmp_path):
         def post(debits, credits, **options):
             lines = [{"account_code": "530", "debit": amt} for amt in debits]
             lines.extend({"account_code": "700", "credit": amt} for amt in credits)
-            return db.save_entry(company, year, journal, "2026-01-01", "", "", lines, **options)
+            return db.save_entry(company, year, journal, "2026-01-01", "Precision worksheet", "", lines, **options)
 
         yield db, company, year, post
     finally:
@@ -173,6 +173,11 @@ def test_excel_does_not_round_before_save(books, tmp_path):
     count, errors = import_entries_from_excel(db, company, year, path)
     assert count == 0 and errors and db.get_entries(year) == []
     sheet["B2"] = "1 234,560"
+    wb.save(path)
+    count, errors = import_entries_from_excel(db, company, year, path)
+    assert count == 0 and errors and db.get_entries(year) == []
+    sheet["D1"] = "reference"
+    sheet["D2"] = sheet["D3"] = "Precision worksheet"
     wb.save(path)
     assert import_entries_from_excel(db, company, year, path) == (1, [])
     assert money.to_centimes(db.get_entries(year)[0]["total_debit"]) == 123456

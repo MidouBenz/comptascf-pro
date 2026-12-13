@@ -1,6 +1,7 @@
 """Read-only policy projection on the restricted shell."""
 from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout
 
+from app import event_format
 from app.authentication import Denied
 from app.authorization import Authorization
 from app.i18n import LANGUAGES, tr
@@ -43,7 +44,7 @@ class ChartDialog(QDialog):
             self.scope.blockSignals(True)
             self.scope.clear()
             return
-        self.status.setText("SCFD · 2B.4/1")
+        self.status.setText("SCFD · " + event_format.POLICIES[event_format.BUILD])
         self.table.setRowCount(len(rows))
         for i, (code, parent, kind, active, required, used, reason) in enumerate(rows):
             values = [code, parent or "—", tr(kind, self.lang),

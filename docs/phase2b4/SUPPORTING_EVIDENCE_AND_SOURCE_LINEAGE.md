@@ -1,5 +1,7 @@
 # G43 initial contract
 
+> Historical review at a722976. For the corrective build and its current rules see [Phase 2B.4.1](../phase2b4_1/POSTING_EVIDENCE_POLICY.md).
+
 Source describes category, reference, document date, source ID, optional origin, batch, worksheet coordinates, optional SHA-256, original identity and operation. It validates form only. Do not collect unrelated personal data. The reference must contain a letter or number. Reject control characters, edge spaces and the reserved v7 import marker. Bounded reference and description checks cannot decide economic truth or legal sufficiency.
 
 For ordinary SCFD vouchers, store the actual ISO document date, a space and document identifier in entries.reference. Keep the description in its existing field. Document date and entry date are separate. Do not guess one from the other. On validation reread both fields and check again. Original draft images, replacements and deletion are preserved by audit_log, with the committed actor and linkage in operations and audit_links. Neither electronic stream contains those texts. Only the restricted journal projection is available to SCFD users.

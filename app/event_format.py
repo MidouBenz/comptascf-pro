@@ -8,8 +8,9 @@ from uuid import UUID, uuid4
 from app.candidate import Quarantine, canonical
 from app.snapshots import utc
 
-BUILD = "2B.4-dev.1"
-POLICIES = {"2B.3-dev.1": "2B.3/1", BUILD: "2B.4/1"}
+BUILD = "2B.4.1-dev.1"
+# Ordered stream generations. Keep the exact signed predecessors readable.
+POLICIES = {"2B.3-dev.1": "2B.3/1", "2B.4-dev.1": "2B.4/1", BUILD: "2B.4.1/1"}
 ZERO = "0" * 64
 BOOKS = {"draft.create", "draft.edit", "draft.delete", "entry.validate"}
 ADMIN = {"administration." + name for name in (
@@ -84,8 +85,9 @@ def head(events):
 def _header(scope, stream, prior, event, timestamp, kind, operation, correlation, outcome,
             actor, session, source, company, years, params, *, build=BUILD):
     check(build in POLICIES)
-    if prior and prior[-1]["build"] == BUILD:
-        check(build == BUILD)
+    if prior:
+        order = tuple(POLICIES)
+        check(order.index(build) >= order.index(prior[-1]["build"]))
     check(stream in ("operations", "events") and kind in KINDS and outcome in STAGES)
     check(all(valid_id(i) for i in (*scope, event, operation, correlation)))
     installation, lineage, generation = scope

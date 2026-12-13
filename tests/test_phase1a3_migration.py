@@ -86,7 +86,7 @@ def test_migrate_preserves_every_record_and_dependency(legacy):
         engine = AccountingEngine(db)
         assert engine.get_tcr(9, include_drafts=True)["net_result"] == Decimal("123.45")
         db.set_fiscal_year_closed(9, False)
-        eid = db.save_entry(5, 9, 8, "2026-02-01", "", "", entry["lines"])
+        eid = db.save_entry(5, 9, 8, "2026-02-01", "Migration sample", "", entry["lines"])
         assert eid == 83 and db.get_entry(eid)["lines"][0]["id"] == 83
     finally:
         db.close()
@@ -298,7 +298,7 @@ def test_fresh_storage_checks_limits_and_exact_large_aggregates(tmp_path):
         cid, year = db.ensure_initial_data()
         journal = db.get_journals(cid)[0]["id"]
         def post(amount):
-            return db.save_entry(cid, year, journal, "2026-06-01", "", "",
+            return db.save_entry(cid, year, journal, "2026-06-01", "Storage limit worksheet", "",
                                  [{"account_code": "530", "debit": amount}, {"account_code": "700", "credit": amount}])
         max_dzd = from_centimes(MAX_CENTIMES)
         prior = AccountingEngine(db).get_tcr(year)["net_result"]
@@ -348,8 +348,17 @@ def test_excel_round_trip_and_editor_at_storage_limit(legacy, tmp_path):
     app = QApplication.instance() or QApplication([])
     with closing(Database(legacy)) as db, closing(JournalsEntryView(db)) as view:
         db.set_fiscal_year_closed(9, False)
-        assert import_entries_from_excel(db, 5, 9, xlsx) == (1, [])
-        eid, cents = db.conn.execute("SELECT id,total_debit_centimes FROM entries WHERE reference='IMP-001'").fetchone()
+        before = snapshot(legacy)
+        count, errors = import_entries_from_excel(db, 5, 9, xlsx)
+        assert count == 0 and errors and snapshot(legacy) == before
+        supported = export_table_to_excel(
+            tmp_path / "supported.xlsx", "Entries", [], ["account_code", "debit", "credit", "reference"],
+            [["530", maximum, Decimal("0.00"), "Storage limit worksheet"],
+             ["700", Decimal("0.00"), maximum, "Storage limit worksheet"]], {1, 2},
+        )
+        assert import_entries_from_excel(db, 5, 9, supported) == (1, [])
+        eid, cents = db.conn.execute("SELECT id,total_debit_centimes FROM entries "
+                                    "WHERE reference='Storage limit worksheet'").fetchone()
         assert cents == MAX_CENTIMES
         view.set_context(5, 9, "en")
         view._load_entry(eid)

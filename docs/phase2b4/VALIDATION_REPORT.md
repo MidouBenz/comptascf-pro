@@ -1,5 +1,7 @@
 # Phase 2B.4 independent review packet
 
+> Historical review at a722976. For the corrective build and its current rules see [Phase 2B.4.1](../phase2b4_1/CORRECTIVE_IMPLEMENTATION_REPORT.md).
+
 Review branch phase2b4-chart-posting-controls. Resolve the implementation ID with `git rev-parse HEAD` against the reviewed Draft PR. The starting remote main and tag phase2b3-complete resolved to 1f688f377ad8c99aebaa5d4247e9b2df172e0adf, merge #17 including 9ef8805. No production migration or live data. The Linux checks below used disposable SQLite databases, in-process synthetic credentials, temporary signing keys and Qt offscreen. No Windows results are asserted.
 
 ## Linux verification

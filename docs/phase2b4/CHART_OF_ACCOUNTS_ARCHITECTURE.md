@@ -1,5 +1,7 @@
 # Dossier chart and reference dictionary
 
+> Historical review at a722976. For the corrective build and its current rules see [Phase 2B.4.1](../phase2b4_1/PROSPECTIVE_CHART_POLICY.md).
+
 The reference version SCF-03/2009-phase2a.1 records the review in Phase 2A [01](../phase2a/01_EXECUTIVE_AUDIT.md), [02](../phase2a/02_REGULATORY_SOURCES.md) and [03](../phase2a/03_CHART_OF_ACCOUNTS_AUDIT.csv). SCF-03 is the Order of 26 July 2008, JO 19 of 25 March 2009, printed pp 39–65. Its inherited issue SHA-256 is cba3309e8731b9a5812106a33470bf22e7d5e74a86e4d8fea9ed7b60ede1aaac. No new primary PDF was supplied for this run. English summaries of absent families follow 01. The published framework is subject to specific provisions. Current amendments, sector applicability and translations need professional verification.
 
 ## How to read the inventories

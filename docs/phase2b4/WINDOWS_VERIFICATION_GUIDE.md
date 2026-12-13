@@ -1,5 +1,7 @@
 # Independent Windows verification
 
+> Historical review at a722976. For the corrective build and its current rules see [Phase 2B.4.1](../phase2b4_1/WINDOWS_VERIFICATION_GUIDE.md).
+
 Windows verification is pending. Use a private PowerShell console with Git, Python 3.12 x64, a trusted dependency source and a clean clone of MidouBenz/comptascf-pro. Start at the root of that clone. Keep the original worktree untouched. Never point a command at an owner's database or start main.py. Use one console for the blocks below. Paste the full implementation SHA from the review report when prompted. The branch must still point at that exact commit. A changed head requires a new review.
 
 ## Pin and isolate

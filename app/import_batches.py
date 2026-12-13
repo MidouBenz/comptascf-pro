@@ -84,7 +84,10 @@ def _entries(db, company, year, rows, digest, accounts, status):
             lines.append({**line, "tiers_id": party_id})
         if status == "validated" or posting_policy.is_opening(journal):
             try:
-                posting_policy.positions(journal, lines)
+                if status == "validated":
+                    posting_policy.final_validation(journal, v["reference"], lines)
+                else:
+                    posting_policy.positions(journal, lines)
             except AccountingValidationError as exc:
                 raise ExcelError(str(exc), row=n) from exc
         identity = fingerprint(v)

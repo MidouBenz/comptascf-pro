@@ -285,6 +285,15 @@ def test_journal_read_only_then_duplicate_and_validate(books, lang, monkeypatch)
         copy = view.editing_entry_id
         assert copy != posted and db.get_entry(copy)["status"] == "draft"
         assert view.del_entry_btn.isEnabled() and view.val_btn.isEnabled()
+        assert db.get_entry(copy)["reference"] == ""
+        warnings = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, msg: warnings.append(msg))
+        view.val_btn.click()
+        assert warnings == [tr("err_document_reference", lang)]
+        assert db.get_entry(copy)["status"] == "draft"
+        view.ref_edit.setText("Duplicate test worksheet")
+        view.save_draft_btn.click()
+        assert view.editing_entry_id == copy
         view.val_btn.click()
         assert db.get_entry(copy)["status"] == "validated"
         assert not view.save_post_btn.isEnabled() and not view.del_entry_btn.isEnabled()

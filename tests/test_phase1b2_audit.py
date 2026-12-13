@@ -272,9 +272,9 @@ def test_import_demo_and_opening(tmp_path):
         assert len(history(db.conn, company, event_type="entry.validated")) == 13
         path = tmp_path / "synthetic.xlsx"
         workbook = Workbook()
-        workbook.active.append(["account_code", "debit", "credit"])
-        workbook.active.append(["530", "0.30", None])
-        workbook.active.append(["700", None, "0.30"])
+        workbook.active.append(["account_code", "debit", "credit", "reference"])
+        workbook.active.append(["530", "0.30", None, "Audit sample"])
+        workbook.active.append(["700", None, "0.30", "Audit sample"])
         workbook.save(path)
         assert import_entries_from_excel(db, company, year, path, status="validated") == (1, [])
         imported = events(db.conn)[-4:]

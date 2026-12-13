@@ -33,6 +33,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
                         "en": "Chart changed. Refresh the view."},
     "err_chart_review": {"ar": "يتطلب تعريف الحساب مراجعة.", "fr": "Définition du compte à revoir.",
                          "en": "Account definition requires review."},
+    "err_document_reference": {
+        "ar": "أدخل مرجع المستند المؤيد قبل المصادقة. لا يُقبل المرجع المؤقت.",
+        "fr": "Saisissez la référence du justificatif avant validation. Une référence provisoire est refusée.",
+        "en": "Enter the supporting document reference before validation. Placeholders are not accepted.",
+    },
     "err_source": {"ar": "أدخل مرجعاً مؤرخاً وبياناً واضحاً.", "fr": "Indiquez une référence datée et un libellé.",
                    "en": "Supply a dated reference and description."},
     "err_opening_origin": {"ar": "تحقق من مصدر الافتتاح.", "fr": "Vérifiez la source de l’ouverture.",

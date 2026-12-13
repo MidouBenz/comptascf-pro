@@ -88,7 +88,12 @@ def test_zero_and_non_calendar_period(isolated_env, empty):
     with db.conn:
         db.conn.execute("UPDATE fiscal_years SET end_date='2026-06-30'")
     if not empty:
-        post(isolated_env, [("530", None, 1), ("530", None, -1)])
+        with pytest.raises(AccountingValidationError, match="err_empty_positions"):
+            post(isolated_env, [("530", None, 1), ("530", None, -1)])
+        # Two real movements cancel across vouchers, preserving the zero closing case.
+        post(isolated_env, [("530", None, 1), ("512", None, -1)])
+        post(isolated_env, [("512", None, 1), ("530", None, -1)])
+        assert len(db.get_entries(year)) == 2
     dest = engine.close_fiscal_year(cid, year)
     fy = db.get_fiscal_year(dest)
     assert fy["start_date"] == "2026-07-01" and fy["end_date"] == "2027-06-30"

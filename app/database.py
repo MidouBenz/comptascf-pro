@@ -733,6 +733,7 @@ class Database:
         if status not in ("draft", "validated"):
             raise AccountingValidationError("Invalid entry status.")
         fy, journal = self._entry_context(company_id, fiscal_year_id, journal_id, entry_date)
+        chart.check(type(reference) is str, "err_document_reference")
         clean_lines, stored_total = prepare_entry_amounts(lines)
         for number, line in enumerate(clean_lines, start=1):
             line.update(
@@ -935,7 +936,8 @@ class Database:
             raise ContextError()
         if entry["status"] == "validated":
             raise AccountingValidationError("err_validated_readonly")
-        self._check_posting(entry)
+        _, journal = self._check_posting(entry)
+        posting_policy.final_validation(journal, entry["reference"], entry["lines"])
         cursor = self.conn.execute("UPDATE entries SET status='validated' WHERE id=? AND status='draft'", (entry_id,))
         if cursor.rowcount != 1:
             raise AccountingValidationError("err_invalid_posting")
@@ -1036,7 +1038,13 @@ class Database:
         """, (reversal_id, original_entry_id))
         if cursor.rowcount != len(entry["lines"]):
             raise AccountingValidationError("err_invalid_posting")
-        self._post_draft(reversal_id)
+        # A linked inverse copies even incomplete historical evidence. Only this
+        # exact SQL-derived inverse can commit with phase1b3_record and its audit.
+        inverse = self.get_entry(reversal_id, company_id=company_id, fiscal_year_id=fiscal_year_id)
+        self._check_posting(inverse)
+        if self.conn.execute("UPDATE entries SET status='validated' WHERE id=? AND status='draft'",
+                             (reversal_id,)).rowcount != 1:
+            raise AccountingValidationError("err_reversal_invalid")
 
         self._pending_reversal = (original_entry_id, reversal_id, reason, operation)
         try:

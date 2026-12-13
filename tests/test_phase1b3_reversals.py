@@ -15,6 +15,7 @@ from app.audit import history
 from app.database import AccountingValidationError, Database
 from app.money import MAX_CENTIMES, from_centimes
 from app.schema import SchemaError, inspect_schema
+from tests.historical_vouchers import historical_books
 from tests.test_phase1a3_migration import legacy, snapshot
 from tests.test_phase1b1_posting import books
 from tests.test_phase1b2_audit import check_guards, events
@@ -26,12 +27,28 @@ def reverse(db, eid, day="2026-02-01", reason="Duplicate invoice"):
 
 def test_full_inverse_and_dated_reports(books):
     db, args = books
-    engine = AccountingEngine(db)
     eid = db.save_entry(**args, status="draft")
     with db.conn:
         db.conn.execute("UPDATE entry_lines SET line_no=line_no*5, label='  '||id||'  '")
         db.conn.execute("UPDATE entries SET reference=NULL")
+    before = snapshot(db.db_path)
+    with pytest.raises(AccountingValidationError, match="err_document_reference"):
+        db.validate_entry(eid)
+    assert snapshot(db.db_path) == before
+    with db.conn:
+        db.conn.execute("UPDATE entries SET reference=? WHERE id=?", (args["reference"], eid))
     db.validate_entry(eid)
+    check_full_inverse(db, eid)
+
+
+def test_historical_null_reference_inverse():
+    with historical_books(null_reference=True) as old:
+        assert old.get_entry(1)["reference"] is None
+        check_full_inverse(old, 1)
+
+
+def check_full_inverse(db, eid):
+    engine = AccountingEngine(db)
     original = db.get_entry(eid)
     before = engine.get_trial_balance(1, 1)
     ledger = engine.get_grand_livre(1, 1)

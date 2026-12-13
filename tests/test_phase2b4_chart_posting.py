@@ -25,6 +25,7 @@ from app.rehearsal import Rehearsal
 from app.ui.accounts_view import AccountDialog, AccountsView
 from app.ui.security import SecurityWindow
 from tests.event_journal_demo import team, voucher
+from tests.historical_vouchers import historical_books
 from tests.test_phase0_diagnostics import isolated_env
 from tests.test_phase1a3_migration import legacy, migration, snapshot
 from tests.test_phase1e3_parties import incomplete_v6
@@ -263,8 +264,11 @@ def test_clearance(isolated_env, code, reason):
         assert review("2026-04-02")[0].disposition == "warning" and item.disposition == "pending_close"
         post(isolated_env, code, "512", day="2026-04-03")
         assert review("2026-04-03")[0].reason == "matched_candidate"
-        post(isolated_env, code, "512", day="2026-04-04", ref="")
-        assert review("2026-04-04")[0].reason == "unsupported_clearance"
+        with pytest.raises(Invalid, match="err_document_reference"):
+            post(isolated_env, code, "512", day="2026-04-04", ref="")
+        with historical_books() as old:
+            findings = chart_review.clearance(old, 1, 1, "2026-04-04", age_days=30)
+            assert any(i.reason == "unsupported_clearance" and i.code == code for i in findings)
 
 
 @pytest.fixture(scope="module")
@@ -368,7 +372,9 @@ def test_two_auxiliaries_and_empty_positions(isolated_env):
 
 def test_historical_gaps_are_observations(isolated_env):
     db, _, c, y, _ = isolated_env
-    post(isolated_env, ref="")
+    with pytest.raises(Invalid, match="err_document_reference"):
+        post(isolated_env, ref="")
+    post(isolated_env, ref="", status="draft")
     with db.conn:
         db.conn.execute("INSERT INTO accounts(company_id,code,class_num,account_type) VALUES(?,'7X',7,'detail')", (c,))
     before = snapshot(db.db_path)
@@ -428,8 +434,10 @@ def test_migration_null_party(legacy):
 
 def test_v7_evidence_review(isolated_env):
     db, _, c, y, _ = isolated_env
-    post(isolated_env, "512", "512", ref="")
-    issues = chart_review.inventory(db, c, y)
+    with pytest.raises(Invalid, match="err_document_reference"):
+        post(isolated_env, "512", "512", ref="")
+    with historical_books() as old:
+        issues = [i for i in chart_review.inventory(old, 1, 1) if i.lines and max(i.lines) <= 2]
     assert [i.lines for i in issues if i.reason == "empty_positions"] == [(1, 2)]
     assert [i.lines for i in issues if i.reason == "missing_reference"] == [(1,), (2,)]
 
@@ -476,9 +484,12 @@ def test_cross_company_version(isolated_env):
 def test_release_inventory():
     from app import candidate, release
     record = json.loads((DOCS/"SCFD_RELEASE.json").read_text(encoding="utf8"))
-    assert record["inventory"] == release.inventory()
     assert record["digest"] == candidate.digest(record["inventory"])
     assert record["inventory"]["policy"] == "2B.4/1"
+    current = json.loads((DOCS.parent/"phase2b4_1"/"SCFD_RELEASE.json").read_text(encoding="utf8"))
+    assert current["inventory"] == release.inventory()
+    assert current["digest"] == candidate.digest(current["inventory"])
+    assert current["inventory"]["policy"] == "2B.4.1/1"
     with (DOCS/"POSTING_ENFORCEMENT_MATRIX.csv").open(encoding="utf8") as f:
         records = list(csv.DictReader(f))
     assert len(records) == len({r["path"] for r in records}) >= 30

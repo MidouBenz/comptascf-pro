@@ -1,5 +1,7 @@
 # Eligibility by operation
 
+> Historical review at a722976. For the corrective build and its current rules see [Phase 2B.4.1](../phase2b4_1/POSTING_EVIDENCE_POLICY.md).
+
 |Stage|Decision under the writer|
 |---|---|
 |v7 save and validation|Verify company, open fiscal year, ISO date bounds, owned journal, active detail master, code and hierarchy, configured party and exact centimes. Validate stored draft again. Block class 6/7 in AN and opening-type journals.|

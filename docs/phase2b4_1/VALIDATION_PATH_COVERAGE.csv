@@ -1,0 +1,20 @@
+path,scope,evidence_check,position_check,transaction,authority,proof,limit
+Direct validated save or edit,v7,stored reference,owned account and party net,BEGIN IMMEDIATE including number and lines,legacy service,test_invalid_direct_validation,raw SQL outside policy
+Interactive save and validate,v7,same stored rule,shared positions,same atomic service,legacy UI,test_journal_read_only_then_duplicate_and_validate,duplicate clears old reference
+Draft preparation,v7,incomplete allowed,balanced lines and ownership,atomic writer,legacy service,test_repair_draft,no final authority
+Validate stored draft,v7,reread stored reference,shared positions,atomic writer,legacy service,test_repair_draft,missing evidence requires edit
+Excel validated preview,v7,required source column and value,resolve owned parties and preserve multiplicity,snapshot,legacy service,test_excel_evidence,no authorization from preview
+Excel validated commit,v7,recheck private plan and stored header,shared positions,atomic batch including audit and import identity,legacy service,test_excel_evidence,no partial validation
+Excel draft,v7,missing remains empty,owned lines retained,atomic batch,legacy service,test_excel_draft,final validation rechecks
+Historical import trace,v7,verified workbook and recorded marker only,retain exact source rows,read snapshot,legacy consultation,test_history,requires retained source
+Demo seed,v7,explicit synthetic references,shared positions,ordinary service per voucher,legacy service,test_financial_history,no reseeding from template
+Manual AN,v7,reference required,no class 6 or 7,atomic writer,legacy service,test_source_and_opening,origin approval pending
+Generated AN,v7,generated closing link and reference,exact proposal,closing transaction,legacy closing,test_result_vintages,contributor history deferred
+Exact reversal,v7,original reference plus reason and link,exact opposite lines validated by original trigger,atomic writer including link,legacy reversal,test_history_inverse,no inactive exception
+Historical consultation,v7,original reference including missing,original lines,read snapshot,legacy consultation,test_history,no rewrite
+Clearance review,v7,missing marker held,scoped signed cents and line IDs,read snapshot,legacy consultation,test_scoped_findings,no automatic clearance
+Reference template,preparation only,version and digest,no posting,no database,read-only proposal,test_template,activation blocked
+SCFD draft create edit delete,v8 SCFD,existing restricted locator rules,original guards,protected writer,session and scoped maker rules,test_protected_draft_evidence_and_roles,rehearsal only
+SCFD independent validation,v8 SCFD,dated reference and description plus common check,shared positions,protected writer and evidence,independent supervisor,test_distinct_checker,rehearsal only
+SCFD combined save import master AN inverse close,v8 SCFD,blocked,blocked,no writer,denied,test_roles_and_freeze,requires separately approved workflow
+Raw file SQL,v7,original guards only,original guards only,SQLite,untrusted file writer,test_reference_inventory,no new SQL guarantees

@@ -829,7 +829,7 @@ class JournalsEntryView(QWidget):
         if not self.editing_entry_id:
             return
         self._begin_new_entry()
-        self.ref_edit.setText(self.ref_edit.text() + "-COPY")
+        self.ref_edit.clear()
 
     def _validate_selected(self) -> None:
         eid = self.editing_entry_id

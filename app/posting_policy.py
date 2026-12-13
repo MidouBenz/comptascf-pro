@@ -16,6 +16,25 @@ def meaningful(value, limit=160):
             and not any(unicodedata.category(ch).startswith("C") for ch in value))
 
 
+def documentary_reference(value):
+    """Reject known generated markers without changing the stored document identity."""
+    if not meaningful(value, 171):  # up to 160 characters after the protected date prefix
+        return False
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    day, separator, suffix = normalized.partition(" ")
+    if separator and calendar_day(day):
+        normalized = suffix.strip()
+    token = "".join(ch for ch in normalized if ch.isalnum())
+    return (bool(token) and token not in {"imp001", "copy", "placeholder", "na", "none", "null"}
+            and not normalized.endswith("-copy"))
+
+
+def final_validation(journal, reference, lines):
+    """Shared prospective rule. Call only after resolving company and line ownership."""
+    check(documentary_reference(reference), "err_document_reference")
+    positions(journal, lines)
+
+
 def calendar_day(value):
     try:
         return type(value) is str and date.fromisoformat(value).isoformat() == value
@@ -39,7 +58,8 @@ class Source:
     def validate(self):
         check(self.category in ("voucher", "import", "reversal", "initial", "rollover", "correction"),
               "err_source")
-        check(self.reference != "IMP-001" and calendar_day(self.document_date) and meaningful(self.reference)
+        check(calendar_day(self.document_date) and meaningful(self.reference)
+              and documentary_reference(self.reference)
               and meaningful(self.source_id),
               "err_source")
         check(self.origin is None or meaningful(self.origin), "err_source")
