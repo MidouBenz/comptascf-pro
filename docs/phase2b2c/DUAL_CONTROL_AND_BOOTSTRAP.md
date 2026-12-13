@@ -1,0 +1,17 @@
+# Independent administration
+
+[Phase 2B.0 §04](../phase2b0/04_AUTHENTICATION_AND_SESSION_DESIGN.md) explicitly permits owner custody plus independent OS operator approval for a second named administrator. The initial enrollment protocol itself remains sealed. Ordinary approvals stay unavailable with one administrator.
+
+1. Under controlled supervision the recipient generates 32 random bytes privately. Give only the SHA-256 commitment and verified person reference to the requester. Use a new nonce for every request. The signed first administrator signs in, creates a second nomination and performs a bound step-up. No other action can bootstrap an identity.
+2. Administration.request returns the exact compact sorted ASCII JSON. Both independently pinned Ed25519 custodians check the purpose, immutable target and person, login, display, commitment, requester, installation, lineage, custody anchor, revisions, random request ID, authority and 900-second window. Both sign the same bytes. Verify humans and roles out of band. Different keys and unique references alone cannot prove real independence.
+3. In a separate trusted recipient process call complete_enrollment with the path, request ID, private nonce, recipient-chosen password and both signatures. It checks the evidence before hashing and again inside the final writer. Credential, person, user, Administrator and consumed decision commit together. No ordinary administrator approves this exception. Competing nominations become ineligible once a second administrator exists.
+
+## Ordinary dual control
+
+Construct a Change using a fixed action and exact fields. Request a fresh proof with change.intent(), then call request. Only eligible independent administrators can decide. Obtain a Review from overview, reauthenticate for review.intent(accept), then pass that same review, decision and one-use proof to decide. A role or membership change additionally needs the owner signature on the exact request. A distinct reviewer cannot approve a change for themselves. Requests are append-only. Rejection closes the proposal. Expiry is derived from the immutable deadline even without a background job. expire can record an expired outcome independently. Neither an expired nor a stale request can execute.
+
+Ordinary enrollment and enablement need an approved decision before the dual-signature recipient ceremony. The approval grants no session. On completion, recheck both administrators, credential and authorization revisions, target revision, validity window and unique handoff. Each identity has one unique person. All other effects and consumed evidence commit at decision time. The writer transaction, external locks, terminal-decision guard and checkpoint serialize competing reviews. One contender can receive a busy denial.
+
+The database holds immutable canonical proposals, decision time, reviewer reference where applicable, digest, revision and required signature evidence. Custody signs a random handoff commitment, never a password. The directory never displays that commitment. Limit access and retention to authorized personnel. See [schema and failures](SCHEMA_CANDIDATE_REVISION.md).
+
+The demo performs both signing roles locally with ephemeral synthetic keys. It proves protocol behavior with distinct synthetic principals. Protected key storage, distinct human verification, current off-device evidence and private delivery still need independent acceptance. No normal administration is available before the second ceremony, and this exception cannot replace a lost administrator.

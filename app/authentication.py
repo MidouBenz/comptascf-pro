@@ -1,4 +1,4 @@
-"""Local, single-principal development sessions. No accounting authority."""
+"""Local, restricted development sessions. No accounting authority."""
 from collections import deque
 from dataclasses import dataclass, field
 from math import ceil
@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from app import auth_store, identity, snapshots
-from app.candidate import Quarantine, exclusive, read_record, writer
+from app.candidate import Quarantine, digest, exclusive, read_record, writer
 from app.maintenance import lock, startup_pin
 
 _HASH_SLOT = Lock()
@@ -64,6 +64,7 @@ class Authentication:
         self._pid = os.getpid()
         self._guard = RLock()
         self._events = deque(maxlen=128)
+        self._proof = None
         self._session = None
         self._epoch = 0
         self._closed = False
@@ -77,8 +78,9 @@ class Authentication:
         except Exception:
             raise Quarantine("Restricted development installation unavailable.") from None
 
-    def _read(self, conn, args):
-        account, state = auth_store._current(conn, *args)
+    def _read(self, conn, args, login=None):
+        user = self._session.user if self._session else None
+        account, state = auth_store._current(conn, *args, user=user, login=login)
         if self._pid != os.getpid() or self._pin != read_record(startup_pin(self._path)):
             raise Quarantine("Installation changed.")
         return account, state
@@ -102,6 +104,7 @@ class Authentication:
             self._emit(reason)
             if reason != "session.revoked":
                 self._emit("session.revoked")
+        self._proof = None
         self._session = None
         self._locked = reason in ("session.locked", "session.expired")
 
@@ -122,6 +125,11 @@ class Authentication:
             self._closed = True
             self._invalidate("session.logout")
 
+    def _binding(self, account):
+        if account.buckets is None:
+            return account.binding
+        return digest([self._pin, account.user, account.authorization, account.revision, account.enabled])
+
     def _check(self, token, account):
         session = self._session
         if (not session or type(token) is not bytes or len(token) != 32
@@ -134,7 +142,7 @@ class Authentication:
                 or max(age) >= _ABSOLUTE * _SECOND or max(idle) >= self._idle * _SECOND):
             self._invalidate("session.expired")
             raise Denied()
-        if session.binding != account.binding or session.user != account.user:
+        if not account.enabled or session.binding != self._binding(account) or session.user != account.user:
             self._invalidate("session.revoked")
             raise Denied()
         return now
@@ -159,22 +167,35 @@ class Authentication:
         """Persist a failure *before* hashing. A crash cannot refund an attempt."""
         mono, wall = _now()
         count, stamp = state["failures"], state["attempted"]
-        delay = 0 if count < 5 else min(300, 2 ** (count - 5))
-        remaining = delay * _SECOND - (wall - stamp)
+        personal, when = (account.buckets or {}).get(account.subject, (0, 0))
         target = self._vault / auth_store.STATE
-        if wall < stamp:
+        if wall < max(stamp, when):
             self._emit("clock.regression")
-            snapshots.write_json(target, account.checkpoint(count, wall))
-            stamp = wall
-            remaining = delay * _SECOND
+            stamp = wall if count else 0
+            rebased = account.checkpoint(count, stamp)
+            if personal:
+                when = wall
+                rebased["buckets"][account.subject] = [personal, when]
+            snapshots.write_json(target, rebased)
+
+        def delay(failures):
+            return 0 if failures < 5 else min(300, 2 ** (failures - 5))
+
+        # A successful login may clear installation backoff, never another
+        # principal's counter. Enforce the later deadline independently.
+        wait, stamp = max(((delay(count), stamp), (delay(personal), when)),
+                          key=lambda pair: pair[1] + pair[0] * _SECOND)
+        remaining = wait * _SECOND - (wall - stamp)
         if self._last_attempt and self._last_attempt[0] == stamp:
-            remaining = max(remaining, delay * _SECOND - (mono - self._last_attempt[1]))
+            remaining = max(remaining, wait * _SECOND - (mono - self._last_attempt[1]))
         if remaining > 0:
             if not self._last_attempt or self._last_attempt[0] != stamp:
                 self._last_attempt = (stamp, mono - (wall - stamp))
             raise Retry(ceil(remaining / _SECOND))
         self._last_attempt = (wall, mono)
         reserved = account.checkpoint(min(14, count + 1), wall)
+        if account.buckets is not None:
+            reserved["buckets"][account.subject] = [min(14, personal + 1), wall]
         snapshots.write_json(target, reserved)
         return reserved
 
@@ -192,7 +213,23 @@ class Authentication:
             raise Denied()
         self._attempt(None, current, token, new)
 
-    def _attempt(self, username, password, token, new, submitted=None):
+    def step_up(self, token, password, intent):
+        if type(token) is not bytes or type(intent) is not bytes or not 1 <= len(intent) <= 8192:
+            raise Denied()
+        return self._attempt(None, password, token, None, intent=intent)
+
+    def _consume(self, proof, intent):
+        # Called only after fresh session validation under this client's lock.
+        stored, self._proof = self._proof, None
+        if not stored or type(proof) is not bytes or len(proof) != 32:
+            raise Denied()
+        secret, reference, purpose, issued = stored
+        age = [t - start for t, start in zip(_now(), issued)]
+        if (reference != self._session.reference or not secrets.compare_digest(proof, secret)
+                or purpose != intent or min(age) < 0 or max(age) >= 60 * _SECOND):
+            raise Denied()
+
+    def _attempt(self, username, password, token, new, submitted=None, intent=None):
         changing = token is not None
         with self._guard:
             if (self._closed or (not changing and self._session)
@@ -205,7 +242,7 @@ class Authentication:
             raise Retry(1)
         try:
             with lock(self._vault / "verification.lock"):
-                return self._prove(username, password, token, new, epoch)
+                return self._prove(username, password, token, new, epoch, intent)
         except Retry:
             with self._guard:
                 self._emit("attempt.throttled")
@@ -223,22 +260,23 @@ class Authentication:
         finally:
             _HASH_SLOT.release()
 
-    def _prove(self, username, password, token, new, epoch):
-        changing = token is not None
+    def _prove(self, username, password, token, new, epoch, intent):
+        changing = token is not None and intent is None
+        try:
+            key = identity.login_key(username) if token is None else None
+        except identity.IdentityError:
+            key = None
         with self._guard, exclusive(self._path, self._vault) as args, writer(self._path) as conn:
             if self._epoch != epoch:
                 raise Denied()
-            account, state = self._read(conn, args)
-            if changing:
+            account, state = self._read(conn, args, key)
+            if token is not None:
                 self._check(token, account)
+                self._proof = None
             reserved = self._reserve(account, state)
 
-        # Single enrolled identity. Perform the same bounded Argon2 work even
-        # for unknown names. Neither file maintenance nor SQLite is held here.
-        try:
-            known = changing or identity.login_key(username) == account.login
-        except identity.IdentityError:
-            known = False
+        # Unknown and disabled names still incur the bounded current KDF.
+        known = account.enabled and (token is not None or key == account.login)
         valid = identity.verify_password(password, account.verifier, revision=account.revision,
                                          expected_revision=account.revision)
         if not valid or not known:
@@ -255,24 +293,30 @@ class Authentication:
             if self._epoch != epoch:
                 raise Denied()
             with writer(self._path) as conn:
-                latest, state = self._read(conn, args)
-                if latest != account or state != reserved:
+                latest, state = self._read(conn, args, key)
+                if latest.binding != account.binding or latest.user != account.user or state != reserved:
                     self._invalidate("session.revoked")
                     raise Denied()
+                if token is not None:
+                    self._check(token, latest)
                 if changing:
-                    self._check(token, account)
                     expected = auth_store._replace_password(conn, self._vault, account, encoded)
                 else:
                     snapshots.write_json(self._vault / auth_store.STATE, account.checkpoint())
+            if intent is not None:
+                secret = secrets.token_bytes(32)
+                self._proof = (secret, self._session.reference, intent, _now())
+                self._emit("step_up.succeeded")
+                return secret
             if changing:
-                auth_store._confirm_password(*args, expected)
+                auth_store._confirm_password(*args, expected, account.checkpoint().get("buckets"))
                 self._emit("password.changed")
                 self._invalidate("session.revoked")
                 return
             now = _now()
             self._epoch += 1
             self._session = _Session(secrets.token_bytes(32), uuid4().hex, account.user,
-                                     account.binding, now, now)
+                                     self._binding(account), now, now)
             correlation = uuid4().hex
             self._emit("login.succeeded", correlation)
             self._emit("session.created", correlation)

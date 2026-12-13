@@ -41,6 +41,7 @@ class BackupService:
         write_json(self.events / name, event, replace=False)
 
     def history(self):
+        reject_candidate(self.root)
         for path in sorted(self.events.glob("*.json"), reverse=True):
             event = read_json(path)
             if not isinstance(event, dict) or not all(isinstance(event.get(key), str) for key in
@@ -182,6 +183,7 @@ class BackupService:
         sync_directory(self.root)
 
     def settings(self):
+        reject_candidate(self.root)
         try:
             settings = read_json(self.preferences)
         except FileNotFoundError:
@@ -198,6 +200,7 @@ class BackupService:
             raise ValueError("Choose a destination and retain 1–365 backups.")
         directory = self._separate(directory)
         with lock(self.root / "operation.lock"):
+            reject_candidate(self.root)
             write_json(self.preferences, dict(enabled=enabled, directory=str(directory), keep=keep))
 
     def _managed(self, folder):
