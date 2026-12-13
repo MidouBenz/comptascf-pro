@@ -5,6 +5,7 @@ from uuid import UUID
 
 from app.identity import login_key, needs_rehash, validate_name
 from app.schema import SchemaError
+from app import rbac_schema as rbac
 
 # Keep the signed 2A enrollment format intact. Only the sealed 2B revision
 # carries this SQLite header and a connection-gated credential update trigger.
@@ -18,7 +19,7 @@ BOOKS = ("settings", "companies", "fiscal_years", "accounts", "tiers", "journals
 
 def revision(conn):
     value = conn.execute("PRAGMA application_id").fetchone()[0]
-    if value not in (0, AUTH_REVISION):
+    if value not in (0, AUTH_REVISION, rbac.RBAC):
         raise SchemaError("Unsupported v8 revision.")
     return value
 
@@ -63,15 +64,23 @@ def statements(revision_id=0):
     yield """CREATE TRIGGER candidate_boundary BEFORE UPDATE OF singleton,format,installation_id,
         lineage,origin,source_version,backup_digest,audit_cutoff,history_digest,custody_digest
         ON installation_state BEGIN SELECT RAISE(ABORT,'Immutable historical boundary'); END"""
-    for table in (*BOOKS, *TABLES):
+    extra = ()
+    if revision_id == rbac.RBAC:
+        yield from rbac.tables()
+        extra = rbac.EXTRA
+    for table in (*BOOKS, *TABLES, *extra):
         for action in ("INSERT", "UPDATE", "DELETE"):
             condition = ""
-            if table in TABLES and action == "INSERT":
+            if revision_id == rbac.RBAC and table in (*TABLES[:3], *extra) and (
+                    action == "INSERT" or (action == "UPDATE" and table in ("memberships", "users"))
+                    or (action == "DELETE" and table == "global_roles")):
+                condition = rbac.guard(table, action)
+            elif table in TABLES and action == "INSERT":
                 # Also reject implicit deletes through OR REPLACE with recursion off.
                 condition = f"WHEN EXISTS(SELECT 1 FROM {table}) OR bootstrap_allowed() IS NOT 1"
             elif table == "installation_state" and action == "UPDATE":
                 condition = "WHEN OLD.enrollment!='pending' OR NEW.enrollment!='sealed' OR bootstrap_allowed() IS NOT 1"
-            elif table == "credentials" and action == "UPDATE" and revision_id == AUTH_REVISION:
+            elif table == "credentials" and action == "UPDATE" and revision_id in (AUTH_REVISION, rbac.RBAC):
                 condition = """WHEN NEW.user_id IS NOT OLD.user_id OR NEW.rowid IS NOT OLD.rowid
                     OR NEW.credential_revision != OLD.credential_revision + 1
                     OR NEW.verifier IS OLD.verifier
@@ -128,6 +137,11 @@ def validate(conn):
                 or any(bytes.fromhex(h).hex() != h for h in (custody, backup) if h is not None)
                 or boundary != cutoff(conn) or history != history_digest(conn)):
             raise invalid
+        if revision(conn) == rbac.RBAC:
+            if status != "sealed" or not _uuid(consumed):
+                raise invalid
+            rbac.validate_people(conn, user_id, _uuid)
+            return status
         authenticated_format = revision(conn) == AUTH_REVISION
         if authenticated_format and status != "sealed":
             raise invalid

@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from app import candidate, enrollment, migrate, snapshots
+from app import candidate, enrollment, migrate, snapshots, rbac_store
+from app.rbac_schema import RBAC
 from app.candidate import Quarantine, canonical, digest, exclusive, read_record, record, writer
 from app.candidate_schema import AUTH_REVISION, TABLES, digest_rows, revision, statements
 from app.maintenance import check_startup, present, regular, startup_pin
@@ -95,35 +96,70 @@ class _Account:
     revision: int
     verifier: str = field(repr=False)
 
+    enabled: bool = True
+    buckets: dict | None = field(default=None, repr=False)
+    subject: str = ""
+
     def checkpoint(self, failures=0, attempted=0):
-        return dict(binding=self.binding, failures=failures, attempted=attempted)
+        data = dict(binding=self.binding, failures=failures, attempted=attempted)
+        if self.buckets is not None:
+            buckets = self.buckets.copy()
+            if self.subject:
+                buckets.pop(self.subject, None)
+            data["buckets"] = buckets
+        return data
 
 
-def _account(conn, path, vault, hold):
+def _account(conn, path, vault, hold, *, user=None, login=None):
     anchor = _enrolled(conn, path, vault, hold)
     approval = read_record(vault / APPROVAL)
     _verify(anchor, approval)
-    if (revision(conn) != AUTH_REVISION
+    current = revision(conn)
+    pin = dict(custody=str(vault), approval=digest(approval))
+    if current == AUTH_REVISION and present(vault / rbac_store.APPROVAL):
+        raise Quarantine("Unresolved authorization transition.")
+    if current == RBAC:
+        authorization = read_record(vault / rbac_store.APPROVAL)
+        first = conn.execute("SELECT first_user_id FROM installation_state").fetchone()[0]
+        rbac_store.verify(anchor, authorization, pin["approval"], first)
+        pin["authorization"] = digest(authorization)
+    if (current not in (AUTH_REVISION, RBAC)
             or conn.execute("PRAGMA journal_mode").fetchone() != ("delete",)
-            or read_record(startup_pin(path)) != dict(custody=str(vault), approval=digest(approval))
+            or read_record(startup_pin(path)) != pin
             or approval["request"]["receipt"] != digest(read_record(vault / "receipt.json"))):
         raise Quarantine("Inconsistent authentication state.")
     # Reject even an in-place copy with a different last-write time. This
     # supplementary signal cannot detect coordinated file/timestamp rollback.
-    binding = digest([digest(approval), digest_rows(conn, TABLES), regular(path).st_mtime_ns])
+    root = digest(pin) if current == RBAC else digest(approval)
+    binding = digest([root, rbac_store.security_digest(conn), regular(path).st_mtime_ns])
     row = conn.execute("""SELECT user_id,login_key,display_name,authorization_revision,
-        credential_revision,verifier FROM users JOIN credentials USING(user_id)
-        WHERE status='enrolled'""").fetchone()
-    return _Account(binding, *row)
+        credential_revision,verifier,status FROM users JOIN credentials USING(user_id)
+        ORDER BY (user_id IS ? OR login_key IS ?) DESC, user_id=(
+            SELECT first_user_id FROM installation_state) DESC LIMIT 1""", (user, login)).fetchone()
+    enabled = row[-1] == "enrolled"
+    subject = row[0] if enabled and (user == row[0] or login == row[1]) else "unknown"
+    return _Account(binding, *row[:-1], enabled, None if current != RBAC else {}, subject)
 
 
-def _current(conn, path, vault, hold):
-    account = _account(conn, path, vault, hold)
+def _valid_attempt(count, stamp):
+    return (type(count) is int and 0 <= count <= 14 and type(stamp) is int
+            and 0 <= stamp < 2**63 and bool(count) == bool(stamp))
+
+
+def _current(conn, path, vault, hold, **selector):
+    account = _account(conn, path, vault, hold, **selector)
     state = read_record(vault / STATE)
     count, attempted = state["failures"], state["attempted"]
-    if (type(count) is not int or not 0 <= count <= 14 or type(attempted) is not int
-            or not 0 <= attempted < 2**63 or bool(count) != bool(attempted)
-            or state != account.checkpoint(count, attempted)):
+    expected = account.checkpoint(count, attempted)
+    if account.buckets is not None:
+        buckets = state["buckets"]
+        if (type(buckets) is not dict or len(buckets) > 129
+                or any((key != "unknown" and len(key) != 32) or not _valid_attempt(*pair)
+                       for key, pair in buckets.items())):
+            raise Quarantine("Invalid attempts.")
+        account.buckets.update(buckets)
+        expected["buckets"] = buckets
+    if not _valid_attempt(count, attempted) or state != expected:
         raise Quarantine("Security checkpoint mismatch.")
     return account, state
 
@@ -138,13 +174,15 @@ def _replace_password(conn, vault, account, encoded):
     if updated.rowcount != 1:
         raise Quarantine("Credential conflict.")
     snapshots.check_connection(conn)
-    expected = digest_rows(conn, TABLES)
+    expected = rbac_store.security_digest(conn)
     # Fail closed across the SQLite commit and the external publication.
     snapshots.write_json(vault / STATE, dict(pending=expected))
     return expected
 
 
-def _confirm_password(path, vault, hold, expected):
+def _confirm_password(path, vault, hold, expected, buckets=None):
+    if buckets is not None:
+        return rbac_store._confirm((path, vault, hold), expected, buckets)
     with writer(path) as conn:
         account = _account(conn, path, vault, hold)
         if (read_record(vault / STATE) != dict(pending=expected)

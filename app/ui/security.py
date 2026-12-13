@@ -15,6 +15,8 @@ _TEXT = {
     "mode": ("وضع التطوير المقيّد · المحاسبة معطّلة",
              "Développement restreint · Comptabilité désactivée",
              "Restricted development · Accounting disabled"),
+    "admin": ("إدارة المستخدمين", "Administration", "Administration"),
+    "denied": ("الدخول مرفوض", "Accès refusé", "Access denied"),
     "language": ("اللغة", "Langue", "Language"),
     "login": ("تسجيل الدخول", "Connexion", "Sign in"),
     "unlock": ("فتح القفل", "Déverrouiller", "Unlock"),
@@ -120,6 +122,11 @@ class SecurityWindow(QWidget):
         self.lock_button, self.logout_button = QPushButton(), QPushButton()
         row.addWidget(self.lock_button)
         row.addWidget(self.logout_button)
+        self.panel = None
+        self.admin_button = QPushButton()
+        self.admin_button.hide()
+        self.admin_button.clicked.connect(self.open_admin)
+        row.addWidget(self.admin_button)
         form.addWidget(self.actions)
         self.username, self.password, self.new = QLineEdit(), QLineEdit(), QLineEdit()
         self.labels = []
@@ -167,6 +174,9 @@ class SecurityWindow(QWidget):
         def tr(key):
             return _TEXT[key][index]
 
+        if self.panel and index != self.panel.index:
+            self.panel.close()
+        self.admin_button.setText(tr("admin"))
         self.language.setAccessibleName(tr("language"))
         self.mode.setText(tr("mode"))
         signed_in = self._token is not None
@@ -185,6 +195,24 @@ class SecurityWindow(QWidget):
                             (self.exit_button, "exit")):
             button.setText(tr(key))
         self.message.setText(tr(self._message).format(self._seconds) if self._message else "")
+
+    def open_admin(self):
+        from app.ui.administration import AdminDialog
+        from app.administration import Administration
+        try:
+            Administration(self.auth).overview(self._token)
+        except Denied:
+            self._message = "denied"
+            self._translate()
+            return
+        if not self.panel:
+            panel = AdminDialog(self)
+            if not self._token:
+                panel.close()
+                return
+            self.panel = panel
+        self.panel.show()
+        self.panel.raise_()
 
     def _reveal(self, visible):
         for edit in (self.password, self.new):
@@ -234,6 +262,12 @@ class SecurityWindow(QWidget):
                 self._reset("changed")
                 return
             self._token, job.result = job.result, None
+            from app.administration import Administration
+            try:
+                Administration(self.auth).overview(self._token)
+                self.admin_button.show()
+            except Denied:
+                self.admin_button.hide()
         if self._token is not None:
             try:
                 self.title.setText(self.auth.validate(self._token))
@@ -270,6 +304,9 @@ class SecurityWindow(QWidget):
             self._activity = False
 
     def _reset(self, message):
+        if self.panel:
+            self.panel.close()
+        self.admin_button.hide()
         if self._job:
             self._cancelled = True
         self._token = None

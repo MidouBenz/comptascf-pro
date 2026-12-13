@@ -1,0 +1,45 @@
+permission,scope,Administrator,Accountant,Accounting_supervisor,Read_only_auditor,additional_conditions,gap,test
+company.list_select,company,Deny,Allow,Allow,Allow,"Only active memberships plus role, filter saved IDs",G01,T01
+company.create,global,Request,Deny,Deny,Deny,"Independent admin approval, no automatic membership",G27,T04
+company.configure,company,Deny,Deny,Allow,Deny,"Version headings, prohibit owner transfer",G34,T02
+company.delete,company,Deny,Deny,Deny,Deny,Preserve historical scope and evidence,G01,T02
+user.enroll_disable_enable,global,Request,Deny,Deny,Deny,"Second admin, no self or last admin removal",G27,T04
+user.reset,global,Request,Deny,Deny,Deny,Verify recipient and obtain independent approval,G27,T04
+credential.change_lock_logout,self,Allow,Allow,Allow,Allow,"Own session only, reauthenticate to change",G27,T04
+role.define_assign_revoke,global,Request,Deny,Deny,Deny,Fixed ceiling and separate approver,G27,T04
+membership.grant_revoke,global,Request,Deny,Deny,Deny,"Company owner evidence, no self-grant",G01,T04
+admin.approve,global,Allow,Deny,Deny,Deny,"Different authorized person, bound request and fresh authentication",G27,T04
+master.view,company,Deny,Allow,Allow,Allow,"Minimized labels, separate restricted personal fields",G13,T02
+account.journal_configure_seed,company,Deny,Deny,Allow,Deny,Class and usage controls still apply,G12,T08
+party.create_edit,company,Deny,Allow,Allow,Deny,"Approved fields, preserve required party history",G13,T07
+party.delete_unused,company,Deny,Deny,Allow,Deny,Only unused after retention review,G13,T07
+entry.view,year,Deny,Allow,Allow,Allow,Recheck header and both links,G01,T01
+draft.create,year,Deny,Allow,Allow,Deny,Open period and eligible masters,G04,T09
+draft.edit,year,Deny,Allow,Allow,Deny,"Accountant own drafts only, unknown preparer requires supervisor",G30,T09
+draft.delete,year,Deny,Allow,Allow,Deny,"Same ownership as edit, protect evidence and record reason",G30,T09
+entry.validate,year,Deny,Deny,Allow,Deny,Check maker policy also on direct save and batch,G04,T04
+entry.reverse,year,Deny,Deny,Allow,Deny,"Fresh authentication, date and reason",G30,T09
+entry.modify_validated,year,Deny,Deny,Deny,Deny,No exception,G30,T09
+period.restrict_release,year,Deny,Deny,Allow,Deny,"Approved workflow and reason, never unlock final",G30,T09
+period.adjust,year,Deny,Deny,Allow,Deny,Only approved restricted-period correction,G30,T09
+period.finalize,year,Deny,Deny,Allow,Deny,Coverage and independent totals,G32,T10
+year.create_preflight,company,Deny,Deny,Allow,Deny,"Explicit dates, bind any source year",G30,T10
+year.close,year,Deny,Deny,Allow,Deny,"Step up, confirmation, mandatory managed backup",G31,T10
+books.statements_g50_view,year,Deny,Allow,Allow,Allow,Any comparison needs second validated scope,G01,T01
+report.issue_print_reissue,year,Deny,Deny,Allow,Deny,Read plus disclosure and readiness checks,G34,T13
+accounting.export,year,Deny,Deny,Allow,Deny,"Step up, authorized destination and recipient",G35,T13
+masters.export,company,Deny,Deny,Allow,Deny,Minimized company-specific disclosure,G01,T07
+excel.preview_commit,company,Deny,Allow,Allow,Deny,Plus each target permission including year and validation if relevant,G04,T03
+audit.view,company,Deny,Deny,Allow,Allow,"Scoped and masked, separate deleted-scope approval",G28,T05
+audit.delete_edit,global,Deny,Deny,Deny,Deny,Includes security and update history,G29,T06
+security.history_view,global,Allow,Deny,Deny,Deny,Restricted operational metadata only,G29,T06
+backup.create_verify,global,Allow,Deny,Deny,Deny,"Step up, approved encrypted destination",G38,T11
+backup.restore,global,Request,Deny,Deny,Deny,Independent approval and recovery quarantine,G44,T12
+archive.create_verify,year,Deny,Deny,Allow,Deny,Retention and cutoff decision,G36,T13
+archive.retrieve,year,Deny,Deny,Allow,Deny,"Recheck current rights, isolated reader",G36,T13
+archive.replace_delete,year,Deny,Deny,Deny,Deny,Outside ordinary permissions,G36,T13
+preferences.language_theme,self,Allow,Allow,Allow,Allow,User-specific settings only,G42,T15
+settings.system_backup,global,Request,Deny,Deny,Deny,"Second admin, report deviations and protect destinations",G42,T15
+maintenance.upgrade,global,Request,Deny,Deny,Deny,Verified release and isolated conversion,G41,T15
+privacy.carnet_release,company,Deny,Deny,Deny,Deny,Separate named privacy mandate and lawful request required,G29,T07
+inspection.disclose,company,Deny,Deny,Deny,Deny,Separate verified mandate plus scoped export grant,G43,T14
