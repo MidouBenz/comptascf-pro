@@ -1,0 +1,11 @@
+# Integrity, local anchors and signed cuts
+
+[Event format](EVENT_SCHEMA_AND_CANONICAL_ENCODING.md) defines two independent chains. The accounting security binding covers generation, headers and links plus the eight SCFC tables and file modification signal. The last A header binds the complete current business and security digests. The external operational tip stores B length and digest plus the current witness. Acknowledgments name the committed header digest. Every protected session rechecks the selected installation and chains.
+
+## Independent signing protocol
+
+1. In a stopped disposable installation, both custodians independently check the pinned public keys and current history. Obtain journal_store.checkpoint_request(database, custody). The signed SCFD/cut/1 bytes bind installation, lineage, generation, both stream lengths and digests, current security digest, the last event's UTC cutoff time and previous proof digest. The cutoff time describes the included prefix. It is not a trusted signature timestamp.
+2. Each custodian signs the same bytes with their Ed25519 key outside the application. checkpoint recomputes the cut, verifies both signatures, saves the proof under its digest, advances the local witness and emits a publication observation. A stale signature fails after the cut or predecessor changes. A change during signing requires review of a fresh cut.
+3. Verify with journal_store.verify and compare expected_witness to an independently retained current proof digest. Verification walks the signed prefixes backward to the dual-signed conversion approval, requiring decreasing sequence cutoffs, matching identity, signatures, security digest and no orphan seals. Before the first explicit cut, the root authenticates conversion only. Rehearsal keys are ephemeral.
+
+A local seal is a reference to a prefix. Events after it rely on the independent local tip and security state. Restoring only the journal or tip, truncation behind a retained seal, orphan proofs, foreign generations and mismatched accounting histories must stop work. Controlling the process, both keys or all local files permits substitution or coordinated rewind. No independent current-state witness, remote service or off-device key custody is deployed. These remain release gates.

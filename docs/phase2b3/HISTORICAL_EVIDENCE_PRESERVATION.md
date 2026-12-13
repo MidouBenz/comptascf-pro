@@ -1,0 +1,9 @@
+# Historical accounting evidence
+
+The immutable installation_state row retains source version and origin, verified source backup checksum, lineage, custody commitment, audit cutoff and original history digest. The SCFD approval signs the predecessor binding, installation and authorization digests, fresh generation, cutoff, full historical digest and an additional prefix digest of audit_log. Conversion checks the SCFC backup against every schema object and typed row before changing a trigger. The new generation table binds approval and prefix. The initial migration header records the exact predecessor copy's digest.
+
+The inherited byte encoding orders table names and rowids. Each value has a type, colon, unsigned eight-byte big-endian length and payload, with row and end separators. Binary values retain bytes, floating values use big-endian doubles and other values use UTF-8 string representation. The audit prefix includes rowid and every field through the signed cutoff. Revalidate it even after new commits. The historical full-image digest remains pinned to the initial header while subsequent headers track current images.
+
+No UPDATE or attribution backfill is performed. The original actor_id NULL constraint also applies to new trigger rows. Only post-boundary rows have explicit event_id links and a verified operation, generation and lineage. The historical label is **Unknown — pre-attribution**, **Inconnu — avant attribution**, **غير معروف — قبل إسناد الهوية**. Historical operation tokens alone convey no actor and no cross-generation link.
+
+The demo and WAL history cases in test_financial_history independently compare rowids, images, original SQL, sequences, numbering, audit snapshots, NULL actors, reversals, closing links, imports and foreign keys. The demo checks exact centime totals independently of the report service. No conversion allocates an accounting entry number.

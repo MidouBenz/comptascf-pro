@@ -9,7 +9,7 @@ from threading import Lock, RLock
 import time
 from uuid import uuid4
 
-from app import auth_store, identity, snapshots
+from app import auth_store, identity, snapshots, journal, journal_schema, journal_store
 from app.candidate import Quarantine, digest, exclusive, read_record, writer
 from app.maintenance import lock, startup_pin
 
@@ -24,6 +24,10 @@ def _now():
 
 class Denied(Exception):
     """Uniform login and session refusal."""
+
+
+class PendingEvidence(Denied):
+    """The result is withheld. A write may have committed. Never resubmit."""
 
 
 class Retry(Denied):
@@ -70,24 +74,61 @@ class Authentication:
         self._closed = False
         self._locked = False
         self._last_attempt = None
+        self._journal = None
+        self.evidence_incident = False
+        self.pending_evidence = False
         try:
             self._pin = read_record(startup_pin(self._path))
             self._vault = Path(self._pin["custody"])
             with exclusive(self._path, self._vault) as args, writer(self._path) as conn:
                 self._read(conn, args)
+                if "journal" in self._pin:
+                    self._journal = journal_schema.scope(conn)
         except Exception:
             raise Quarantine("Restricted development installation unavailable.") from None
 
     def _read(self, conn, args, login=None):
         user = self._session.user if self._session else None
-        account, state = auth_store._current(conn, *args, user=user, login=login)
+        try:
+            account, state = auth_store._current(conn, *args, user=user, login=login)
+        except journal_store.Unresolved:
+            self.pending_evidence = True
+            raise
         if self._pid != os.getpid() or self._pin != read_record(startup_pin(self._path)):
             raise Quarantine("Installation changed.")
         return account, state
 
-    def _emit(self, kind, correlation=None):
+    def _emit(self, kind, correlation=None, *, mandatory=False, unverified=False, attempted=None):
         ref = self._session.reference if self._session else None
-        self._events.append(Event(kind, _now()[1], correlation or uuid4().hex, ref))
+        correlation = correlation or uuid4().hex
+        self._events.append(Event(kind, _now()[1], correlation, ref))
+        if not self._journal or kind == "password.changed" or kind.startswith("administration."):
+            return  # covered by the transactional protocol on SCFD
+        rejected = kind.endswith((".denied", ".failed", ".rejected", ".stale", ".throttled"))
+        # Invalid capabilities and login claims never borrow an active user's identity.
+        verified = ref and not unverified and kind not in ("session.stale", "attempt.throttled", "login.failed",
+                                         "recovery.rejected", "clock.regression")
+        params = {}
+        if rejected:
+            params["reason"] = ("throttle" if kind == "attempt.throttled" else
+                                "unverified" if kind == "login.failed" else "refused")
+        if attempted:
+            params["attempted"] = attempted
+        if kind == "session.created":
+            params["idle"] = self._idle
+        try:
+            if self.evidence_incident:
+                journal_store._append(self._vault, self._journal, "evidence.gap", "observed",
+                                      params=dict(reason="unavailable"))
+                self.evidence_incident = False
+            journal_store._append(self._vault, self._journal, kind, "denied" if rejected else "observed",
+                                  correlation=correlation, session=ref if verified else None,
+                                  actor=self._session.user if verified else None, params=params,
+                                  source="session" if verified else "unverified" if rejected else "system")
+        except Exception:
+            self.evidence_incident = True
+            if mandatory:
+                raise Quarantine("Operational evidence unavailable.") from None
 
     def events(self):
         with self._guard:
@@ -106,11 +147,11 @@ class Authentication:
                 self._emit("session.revoked")
         self._proof = None
         self._session = None
-        self._locked = reason in ("session.locked", "session.expired")
+        self._locked = reason in ("session.locked", "session.automatic", "session.expired")
 
-    def lock(self):
+    def lock(self, *, automatic=False):
         with self._guard:
-            self._invalidate("session.locked")
+            self._invalidate("session.automatic" if automatic else "session.locked")
 
     def logout(self):
         with self._guard:
@@ -134,6 +175,7 @@ class Authentication:
         session = self._session
         if (not session or type(token) is not bytes or len(token) != 32
                 or not secrets.compare_digest(token, session.token)):
+            self._emit("session.stale")
             raise Denied()
         now = _now()
         age = [t - start for t, start in zip(now, session.created)]
@@ -247,15 +289,24 @@ class Authentication:
             with self._guard:
                 self._emit("attempt.throttled")
             raise
+        except journal.Pending:
+            with self._guard:
+                self.pending_evidence = True
+                self._invalidate("session.revoked")
+            raise PendingEvidence() from None
         except PasswordPolicy:
             with self._guard:
                 self._emit("password.rejected")
             raise
         except Exception as error:
             with self._guard:
-                if not isinstance(error, Denied) and self._epoch == epoch:
+                if not isinstance(error, Denied) and (self._epoch == epoch or self._journal):
                     self._invalidate("session.revoked")
-                self._emit("password.failed" if changing else "login.failed")
+                stale = bool(self._events and self._events[-1].kind == "session.stale")
+                if intent is not None:
+                    self._emit("step_up.denied", unverified=stale)
+                elif not self.evidence_incident:
+                    self._emit("password.failed" if changing else "login.failed", unverified=stale)
             raise Denied() from None
         finally:
             _HASH_SLOT.release()
@@ -299,17 +350,23 @@ class Authentication:
                     raise Denied()
                 if token is not None:
                     self._check(token, latest)
-                if changing:
+                if changing and self._journal:
+                    with journal.mutation(args, conn, account.checkpoint(), "password.changed",
+                                          actor=latest, session=self._session.reference):
+                        auth_store._replace_password(conn, self._vault, latest, encoded)
+                        self._check(token, latest)
+                elif changing:
                     expected = auth_store._replace_password(conn, self._vault, account, encoded)
                 else:
                     snapshots.write_json(self._vault / auth_store.STATE, account.checkpoint())
             if intent is not None:
                 secret = secrets.token_bytes(32)
                 self._proof = (secret, self._session.reference, intent, _now())
-                self._emit("step_up.succeeded")
+                self._emit("step_up.succeeded", mandatory=True)
                 return secret
             if changing:
-                auth_store._confirm_password(*args, expected, account.checkpoint().get("buckets"))
+                if not self._journal:
+                    auth_store._confirm_password(*args, expected, account.checkpoint().get("buckets"))
                 self._emit("password.changed")
                 self._invalidate("session.revoked")
                 return
@@ -318,9 +375,9 @@ class Authentication:
             self._session = _Session(secrets.token_bytes(32), uuid4().hex, account.user,
                                      self._binding(account), now, now)
             correlation = uuid4().hex
-            self._emit("login.succeeded", correlation)
-            self._emit("session.created", correlation)
+            self._emit("login.succeeded", correlation, mandatory=True)
+            self._emit("session.created", correlation, mandatory=True)
             if self._locked:
-                self._emit("session.unlocked", correlation)
+                self._emit("session.unlocked", correlation, mandatory=True)
             self._locked = False
             return self._session.token

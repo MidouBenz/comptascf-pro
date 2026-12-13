@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from app import candidate, enrollment, migrate, snapshots, rbac_store
 from app.rbac_schema import RBAC
 from app.candidate import Quarantine, canonical, digest, exclusive, read_record, record, writer
-from app.candidate_schema import AUTH_REVISION, TABLES, digest_rows, revision, statements
+from app.candidate_schema import AUTH_REVISION, JOURNAL, TABLES, digest_rows, revision, statements
 from app.maintenance import check_startup, present, regular, startup_pin
 
 APPROVAL = "authentication.json"
@@ -118,19 +118,25 @@ def _account(conn, path, vault, hold, *, user=None, login=None):
     pin = dict(custody=str(vault), approval=digest(approval))
     if current == AUTH_REVISION and present(vault / rbac_store.APPROVAL):
         raise Quarantine("Unresolved authorization transition.")
-    if current == RBAC:
+    from app import journal_store
+    if current != JOURNAL and present(vault / journal_store.APPROVAL):
+        raise Quarantine("Unresolved journal transition.")
+    if current in (RBAC, JOURNAL):
         authorization = read_record(vault / rbac_store.APPROVAL)
         first = conn.execute("SELECT first_user_id FROM installation_state").fetchone()[0]
         rbac_store.verify(anchor, authorization, pin["approval"], first)
         pin["authorization"] = digest(authorization)
-    if (current not in (AUTH_REVISION, RBAC)
+    if current == JOURNAL:
+        from app import journal
+        journal.verify_approval(conn, vault, pin, anchor)
+    if (current not in (AUTH_REVISION, RBAC, JOURNAL)
             or conn.execute("PRAGMA journal_mode").fetchone() != ("delete",)
             or read_record(startup_pin(path)) != pin
             or approval["request"]["receipt"] != digest(read_record(vault / "receipt.json"))):
         raise Quarantine("Inconsistent authentication state.")
     # Reject even an in-place copy with a different last-write time. This
     # supplementary signal cannot detect coordinated file/timestamp rollback.
-    root = digest(pin) if current == RBAC else digest(approval)
+    root = digest(pin) if current in (RBAC, JOURNAL) else digest(approval)
     binding = digest([root, rbac_store.security_digest(conn), regular(path).st_mtime_ns])
     row = conn.execute("""SELECT user_id,login_key,display_name,authorization_revision,
         credential_revision,verifier,status FROM users JOIN credentials USING(user_id)
@@ -138,7 +144,7 @@ def _account(conn, path, vault, hold, *, user=None, login=None):
             SELECT first_user_id FROM installation_state) DESC LIMIT 1""", (user, login)).fetchone()
     enabled = row[-1] == "enrolled"
     subject = row[0] if enabled and (user == row[0] or login == row[1]) else "unknown"
-    return _Account(binding, *row[:-1], enabled, None if current != RBAC else {}, subject)
+    return _Account(binding, *row[:-1], enabled, None if current == AUTH_REVISION else {}, subject)
 
 
 def _valid_attempt(count, stamp):
@@ -146,9 +152,11 @@ def _valid_attempt(count, stamp):
             and 0 <= stamp < 2**63 and bool(count) == bool(stamp))
 
 
-def _current(conn, path, vault, hold, **selector):
+def _current(conn, path, vault, hold, *, reconciling=False, **selector):
     account = _account(conn, path, vault, hold, **selector)
     state = read_record(vault / STATE)
+    if "pending" in state:
+        raise Quarantine("Unconfirmed external publication.")
     count, attempted = state["failures"], state["attempted"]
     expected = account.checkpoint(count, attempted)
     if account.buckets is not None:
@@ -161,6 +169,9 @@ def _current(conn, path, vault, hold, **selector):
         expected["buckets"] = buckets
     if not _valid_attempt(count, attempted) or state != expected:
         raise Quarantine("Security checkpoint mismatch.")
+    if revision(conn) == JOURNAL:
+        from app import journal_store
+        journal_store.verified(conn, vault, allow_pending=reconciling)
     return account, state
 
 
@@ -173,6 +184,9 @@ def _replace_password(conn, vault, account, encoded):
         (encoded, account.user, account.revision, account.verifier))
     if updated.rowcount != 1:
         raise Quarantine("Credential conflict.")
+    conn.create_function("credential_change", 3, None)
+    if revision(conn) == JOURNAL:
+        return  # journal.mutation binds the header before publication
     snapshots.check_connection(conn)
     expected = rbac_store.security_digest(conn)
     # Fail closed across the SQLite commit and the external publication.

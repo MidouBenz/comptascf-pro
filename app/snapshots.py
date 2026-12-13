@@ -219,8 +219,8 @@ def create_snapshot(source, directory, kind):
             if version == CANDIDATE:
                 from app.candidate_schema import BOOKS, TABLES, digest_rows
                 from app.rbac_schema import RBAC
-                from app.candidate_schema import revision
-                if revision(reader) == RBAC:
+                from app.candidate_schema import JOURNAL, revision
+                if revision(reader) in (RBAC, JOURNAL):
                     raise SchemaError("Authorization candidate backup requires protected custody.")
                 if kind != "manual":
                     raise SchemaError("Only isolated manual candidate backups are supported.")
