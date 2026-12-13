@@ -1,11 +1,11 @@
-"""SCFC service boundary. Only synthetic navigation and security administration run."""
+"""SCFC authorization and isolated SCFD journal service boundary."""
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from app import rbac_store
-from app.authentication import Denied
-from app.candidate import exclusive, writer
-from app.candidate_schema import revision
+from app import rbac_store, journal, journal_store
+from app.authentication import Denied, PendingEvidence
+from app.candidate import digest, exclusive, writer
+from app.candidate_schema import JOURNAL, revision
 from app.context import identifier
 from app.permissions import ADMIN, CATALOG, ROLES
 from app.rbac_schema import RBAC
@@ -65,9 +65,14 @@ def _scope(conn, user, permission, scope):
             (identifier(scope.entry), scope.company, identifier(scope.year))).fetchone()
         require(row and (scope.journal is None or scope.journal == row[1]))
         if permission in ("draft.edit", "draft.delete", "entry.validate"):
-            # All surviving drafts predate reliable attribution.
+            # Only verified SCFD commits can establish draft ownership.
             require(row[0] == "draft")
-            if permission == "entry.validate":
+            if revision(conn) == JOURNAL:
+                from app.rehearsal import _owners
+                preparer, editor = _owners(conn, scope)
+                require(preparer and editor)
+                maker_check(permission, user, preparer, editor, supervisor=role == "Accounting_supervisor")
+            elif permission == "entry.validate":
                 require(role == "Accounting_supervisor")  # conditional review only
             else:
                 maker_check(permission, user, None, None, supervisor=role == "Accounting_supervisor")
@@ -91,15 +96,45 @@ class Authorization:
         self._auth = auth
 
     @contextmanager
-    def _operation(self, token, event=None):
+    def _operation(self, token, event=None, *, read=None, details=None, context=None, book=None):
         auth = self._auth
         with auth._guard:
+            validated = False
             try:
                 with exclusive(auth._path, auth._vault) as args:
                     with writer(auth._path) as conn:
                         actor, state = auth._read(conn, args)
                         auth._check(token, actor)
-                        require(revision(conn) == RBAC)
+                        validated = True
+                        if revision(conn) == JOURNAL:
+                            if book:
+                                kind, scope = book
+                                require(type(scope) is Scope)
+                                _scope(conn, actor.user, kind, scope)
+                                with journal.mutation(args, conn, state, kind, actor=actor,
+                                                      session=auth._session.reference, company=scope.company,
+                                                      years=(scope.year,)) as evidence:
+                                    auth._check(token, actor)
+                                    _scope(conn, actor.user, kind, scope)
+                                    yield conn, actor.user, evidence
+                                    auth._check(token, actor)
+                            elif event:
+                                kind, request = event
+                                with journal.mutation(args, conn, state, kind, actor=actor,
+                                                      session=auth._session.reference, request=request):
+                                    yield conn, actor.user
+                                    auth._check(token, actor)
+                                auth._emit(*event)
+                            else:
+                                require(read)
+                                yield conn, actor.user
+                                auth._check(token, actor)
+                                journal_store._append(auth._vault, auth._journal, read, "released",
+                                                      actor=actor.user, session=auth._session.reference,
+                                                      source="session", params=details, **(context or {}))
+                                auth._check(token, actor)
+                            return
+                        require(revision(conn) == RBAC and not book)
                         yield conn, actor.user
                         auth._check(token, actor)
                         if event:
@@ -107,12 +142,17 @@ class Authorization:
                     if event:
                         rbac_store._confirm(args, expected, state["buckets"], state["failures"], state["attempted"])
                         auth._emit(*event)
+            except journal.Pending:
+                auth.pending_evidence = True
+                auth._invalidate("session.revoked")
+                raise PendingEvidence() from None
             except SchemaError:
                 auth._invalidate("session.revoked")
                 auth._emit("authorization.failed")
                 raise Denied() from None
             except (Denied, ValueError, TypeError):
-                auth._emit("authorization.denied")
+                attempted = book[0] if book else event[0] if event else read
+                auth._emit("authorization.denied", unverified=not validated, attempted=attempted)
                 raise Denied() from None
             except Exception:
                 auth._invalidate("session.revoked")
@@ -121,7 +161,8 @@ class Authorization:
 
     def choices(self, token):
         """Minimized selector only. Never consult shared v7 preferences."""
-        with self._operation(token) as (conn, user):
+        evidence = {}
+        with self._operation(token, read="company.choices", details=evidence) as (conn, user):
             choices = []
             for company, name, role in conn.execute("""SELECT c.id,c.name,m.role FROM memberships m
                     JOIN companies c ON c.id=m.company_id WHERE user_id=? AND active=1 ORDER BY c.id""", (user,)):
@@ -129,6 +170,8 @@ class Authorization:
                 years = tuple(conn.execute("SELECT id,year_label FROM fiscal_years WHERE company_id=? ORDER BY id",
                                            (company,)))
                 choices.append((company, name, role, years))
+            evidence.update(count=len(choices), selection=digest([(c, [y for y, _ in years])
+                                                               for c, _, _, years in choices]))
             return tuple(choices)
 
     def _evaluate(self, conn, user, permission, scope, comparison):
@@ -140,18 +183,27 @@ class Authorization:
 
     def rehearse(self, token, permission, scope, comparison=None):
         """Check template and scope only. No business result or execution capability."""
-        with self._operation(token) as (conn, user):
+        context, details = {}, {}
+        with self._operation(token, read="policy.check", details=details, context=context) as (conn, user):
             self._evaluate(conn, user, permission, scope, comparison)
+            years = [scope.year] if scope.year else []
+            if comparison:
+                years.append(comparison.year)
+            context.update(company=scope.company, years=years)
+            details.update(selection=digest([permission, vars(scope), vars(comparison) if comparison else None]))
             return "conditional-only"
 
     def rehearse_posting(self, token, scope, status, *, imported=False):
         """Check each voucher, including a combined save/validate or batch item."""
-        with self._operation(token) as (conn, user):
+        context, details = {}, {}
+        with self._operation(token, read="posting.check", details=details, context=context) as (conn, user):
             require(type(scope) is Scope and type(imported) is bool and status in ("draft", "validated"))
             if imported:
                 _scope(conn, user, "excel.preview_commit", Scope(scope.company))
             permission = "draft.create" if scope.entry is None else "draft.edit"
             _scope(conn, user, permission, scope)
+            context.update(company=scope.company, years=[scope.year])
+            details.update(selection=digest([permission, vars(scope), imported]))
             if status == "validated":
                 # A combined save makes this actor the last editor, including
                 # for imported items. No caller can supply a different maker.
@@ -161,7 +213,7 @@ class Authorization:
             return "conditional-only"
 
     def accounting(self, token, permission, scope, comparison=None):
-        with self._operation(token) as (conn, user):
+        with self._operation(token, read="accounting.blocked") as (conn, user):
             self._evaluate(conn, user, permission, scope, comparison)
             # No trusted preparer, period, issue, mandate or atomic journal yet.
             raise Denied()

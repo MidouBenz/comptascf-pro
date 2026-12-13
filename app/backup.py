@@ -7,7 +7,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from app.maintenance import check_startup, control_dir, lock, regular, reject_candidate
+from app.maintenance import check_startup, control_dir, lock, regular, reject_candidate, present, startup_pin
 from app.migrate import _connect
 from app.schema import CANDIDATE, VERSION, SchemaError
 from app.snapshots import (Snapshot, check_connection, check_copy, create_snapshot,
@@ -53,6 +53,18 @@ class BackupService:
 
     @contextmanager
     def _operation(self, action, source, destination=""):
+        pin = startup_pin(self.path)
+        if present(pin) and "journal" in read_json(pin):
+            # Never write arbitrary paths or error text to legacy history on SCFD.
+            from app import auth_store, candidate, journal_schema, journal_store
+            vault = Path(candidate.read_record(pin)["custody"])
+            with candidate.exclusive(self.path, vault) as args, candidate.writer(self.path) as conn:
+                auth_store._current(conn, *args)
+                kind = {"restore": "restore.blocked", "integrity": "maintenance.blocked"}.get(
+                    action, "backup.blocked")
+                journal_store._append(vault, journal_schema.scope(conn), kind, "denied",
+                                      source="unverified", params={"reason": "refused"})
+            raise SchemaError("SCFD requires protected offline custody.")
         failure = dict(action=action, source=source, destination=destination)
         try:
             with lock(self.root / "operation.lock"):

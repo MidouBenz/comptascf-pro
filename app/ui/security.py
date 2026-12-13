@@ -15,6 +15,12 @@ _TEXT = {
     "mode": ("وضع التطوير المقيّد · المحاسبة معطّلة",
              "Développement restreint · Comptabilité désactivée",
              "Restricted development · Accounting disabled"),
+    "incident": ("تعذّر التحقق من سجل الأحداث. أوقف العمل وراجع المسؤول.",
+                 "Journal indisponible. Arrêtez et contactez le responsable.",
+                 "Event evidence unavailable. Stop and contact the custodian."),
+    "pending": ("عملية قيد التسوية. لا تعد المحاولة.",
+                "Rapprochement en attente. Ne pas réessayer.",
+                "Pending reconciliation. Do not resubmit."),
     "admin": ("إدارة المستخدمين", "Administration", "Administration"),
     "denied": ("الدخول مرفوض", "Accès refusé", "Access denied"),
     "language": ("اللغة", "Langue", "Language"),
@@ -122,6 +128,10 @@ class SecurityWindow(QWidget):
         self.lock_button, self.logout_button = QPushButton(), QPushButton()
         row.addWidget(self.lock_button)
         row.addWidget(self.logout_button)
+        self.journal_panel = None
+        self.journal_button = QPushButton()
+        self.journal_button.clicked.connect(self.open_journal)
+        row.addWidget(self.journal_button)
         self.panel = None
         self.admin_button = QPushButton()
         self.admin_button.hide()
@@ -176,6 +186,11 @@ class SecurityWindow(QWidget):
 
         if self.panel and index != self.panel.index:
             self.panel.close()
+        from app.ui.journal import TEXT
+        if self.journal_panel and index != self.journal_panel.index:
+            self.journal_panel.close()
+        self.journal_button.setText(TEXT["title"][index])
+        self.journal_button.setVisible(bool(self._token and self.auth._journal))
         self.admin_button.setText(tr("admin"))
         self.language.setAccessibleName(tr("language"))
         self.mode.setText(tr("mode"))
@@ -194,7 +209,22 @@ class SecurityWindow(QWidget):
                             (self.submit_button, action), (self.visible_control, "visible"),
                             (self.exit_button, "exit")):
             button.setText(tr(key))
-        self.message.setText(tr(self._message).format(self._seconds) if self._message else "")
+        message = ("pending" if self.auth.pending_evidence else
+                   "incident" if self.auth.evidence_incident else self._message)
+        self.message.setText(tr(message).format(self._seconds) if message else "")
+
+    def open_journal(self):
+        from app.ui.journal import JournalDialog
+        try:
+            if not self.journal_panel:
+                self.journal_panel = JournalDialog(self)
+            else:
+                self.journal_panel.refresh()
+            self.journal_panel.show()
+            self.journal_panel.raise_()
+        except Denied:
+            self._message = "denied"
+            self._translate()
 
     def open_admin(self):
         from app.ui.administration import AdminDialog
@@ -285,7 +315,7 @@ class SecurityWindow(QWidget):
 
     def _state(self, state):
         if state in (Qt.ApplicationSuspended, Qt.ApplicationHidden):
-            self.lock()
+            self.lock(automatic=True)
         elif state == Qt.ApplicationActive:
             self._poll()
 
@@ -295,7 +325,7 @@ class SecurityWindow(QWidget):
         if self._closed:
             return
         if gap < 0 or gap > 10:
-            self.lock()
+            self.lock(automatic=True)
         elif self._token:
             try:
                 self.auth.validate(self._token, activity=self._activity)
@@ -304,6 +334,8 @@ class SecurityWindow(QWidget):
             self._activity = False
 
     def _reset(self, message):
+        if self.journal_panel:
+            self.journal_panel.close()
         if self.panel:
             self.panel.close()
         self.admin_button.hide()
@@ -317,8 +349,8 @@ class SecurityWindow(QWidget):
         self._translate()
         self.username.setFocus()
 
-    def lock(self):
-        self.auth.lock()
+    def lock(self, *, automatic=False):
+        self.auth.lock(automatic=automatic)
         self._reset("locked")
 
     def logout(self):

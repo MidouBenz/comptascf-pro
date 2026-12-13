@@ -10,6 +10,7 @@ from app import rbac_schema as rbac
 # Keep the signed 2A enrollment format intact. Only the sealed 2B revision
 # carries this SQLite header and a connection-gated credential update trigger.
 AUTH_REVISION = 0x53434642  # SCFB
+JOURNAL = 0x53434644  # SCFD
 FORMAT = "v8-2B.2A"
 TABLES = ("users", "credentials", "global_roles", "installation_state")
 BOOKS = ("settings", "companies", "fiscal_years", "accounts", "tiers", "journals",
@@ -19,7 +20,7 @@ BOOKS = ("settings", "companies", "fiscal_years", "accounts", "tiers", "journals
 
 def revision(conn):
     value = conn.execute("PRAGMA application_id").fetchone()[0]
-    if value not in (0, AUTH_REVISION, rbac.RBAC):
+    if value not in (0, AUTH_REVISION, rbac.RBAC, JOURNAL):
         raise SchemaError("Unsupported v8 revision.")
     return value
 
@@ -65,13 +66,16 @@ def statements(revision_id=0):
         lineage,origin,source_version,backup_digest,audit_cutoff,history_digest,custody_digest
         ON installation_state BEGIN SELECT RAISE(ABORT,'Immutable historical boundary'); END"""
     extra = ()
-    if revision_id == rbac.RBAC:
+    if revision_id in (rbac.RBAC, JOURNAL):
         yield from rbac.tables()
         extra = rbac.EXTRA
+    if revision_id == JOURNAL:
+        from app import journal_schema
+        yield from journal_schema.statements()
     for table in (*BOOKS, *TABLES, *extra):
         for action in ("INSERT", "UPDATE", "DELETE"):
-            condition = ""
-            if revision_id == rbac.RBAC and table in (*TABLES[:3], *extra) and (
+            condition = journal_schema.guard(table, action) if revision_id == JOURNAL else ""
+            if revision_id in (rbac.RBAC, JOURNAL) and table in (*TABLES[:3], *extra) and (
                     action == "INSERT" or (action == "UPDATE" and table in ("memberships", "users"))
                     or (action == "DELETE" and table == "global_roles")):
                 condition = rbac.guard(table, action)
@@ -80,7 +84,7 @@ def statements(revision_id=0):
                 condition = f"WHEN EXISTS(SELECT 1 FROM {table}) OR bootstrap_allowed() IS NOT 1"
             elif table == "installation_state" and action == "UPDATE":
                 condition = "WHEN OLD.enrollment!='pending' OR NEW.enrollment!='sealed' OR bootstrap_allowed() IS NOT 1"
-            elif table == "credentials" and action == "UPDATE" and revision_id in (AUTH_REVISION, rbac.RBAC):
+            elif table == "credentials" and action == "UPDATE" and revision_id in (AUTH_REVISION, rbac.RBAC, JOURNAL):
                 condition = """WHEN NEW.user_id IS NOT OLD.user_id OR NEW.rowid IS NOT OLD.rowid
                     OR NEW.credential_revision != OLD.credential_revision + 1
                     OR NEW.verifier IS OLD.verifier
@@ -89,7 +93,7 @@ def statements(revision_id=0):
                 {condition} BEGIN SELECT RAISE(ABORT,'Candidate write blocked'); END"""
 
 
-def digest_rows(conn, tables):
+def digest_rows(conn, tables, *, audit_cutoff=None):
     """Hash an ordered, typed stream. Preserve rowids, sequences and exact text bytes."""
     digest = sha256()
 
@@ -104,7 +108,9 @@ def digest_rows(conn, tables):
 
     for table in sorted(tables):
         add(table)
-        for row in conn.execute(f'SELECT rowid,* FROM "{table}" ORDER BY rowid'):
+        where = " WHERE event_id<=?" if table == "audit_log" and audit_cutoff is not None else ""
+        for row in conn.execute(f'SELECT rowid,* FROM "{table}"{where} ORDER BY rowid',
+                                (audit_cutoff,) if where else ()):
             digest.update(b"row:")
             for value in row:
                 add(value)
@@ -135,9 +141,12 @@ def validate(conn):
     try:
         if (not _uuid(installation) or not _uuid(lineage) or installation == lineage
                 or any(bytes.fromhex(h).hex() != h for h in (custody, backup) if h is not None)
-                or boundary != cutoff(conn) or history != history_digest(conn)):
+                or (revision(conn) != JOURNAL and (boundary != cutoff(conn) or history != history_digest(conn)))):
             raise invalid
-        if revision(conn) == rbac.RBAC:
+        if revision(conn) == JOURNAL:
+            from app import journal_schema
+            journal_schema.validate(conn, boundary, history)
+        if revision(conn) in (rbac.RBAC, JOURNAL):
             if status != "sealed" or not _uuid(consumed):
                 raise invalid
             rbac.validate_people(conn, user_id, _uuid)

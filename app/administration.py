@@ -7,11 +7,11 @@ import secrets
 import time
 from uuid import UUID, uuid4
 
-from app import auth_store, identity, rbac_store
-from app.authentication import Denied, _HASH_SLOT
+from app import auth_store, identity, rbac_store, journal, journal_schema, journal_store
+from app.authentication import Denied, PendingEvidence, _HASH_SLOT
 from app.authorization import Authorization, administrator, require
-from app.candidate import canonical, digest, exclusive, read_record, writer
-from app.candidate_schema import revision
+from app.candidate import Quarantine, canonical, digest, exclusive, read_record, writer
+from app.candidate_schema import JOURNAL, revision
 from app.context import identifier
 from app.maintenance import lock, startup_pin
 from app.rbac_schema import COMPANY_ROLES, RBAC
@@ -187,7 +187,7 @@ def _update(conn, change):
 
 class Administration(Authorization):
     def overview(self, token):
-        with self._operation(token) as (conn, actor):
+        with self._operation(token, read="directory.view") as (conn, actor):
             administrator(conn, actor, "security.history_view")
             users = tuple(conn.execute("""SELECT user_id,login,display_name,status,role_key
                 FROM users LEFT JOIN global_roles USING(user_id) ORDER BY login_key"""))
@@ -199,7 +199,7 @@ class Administration(Authorization):
 
     def signing_request(self, token, request_id):
         """Recover the exact bytes for a pending owner-controlled role change."""
-        with self._operation(token) as (conn, actor):
+        with self._operation(token, read="proposal.view", details=dict(request=request_id)) as (conn, actor):
             administrator(conn, actor, "admin.approve")
             body = _load(conn, request_id)
             change = _recheck(conn, body)
@@ -256,7 +256,7 @@ class Administration(Authorization):
 
 
 def _recipient(conn, vault, request_id, secret, proofs):
-    require(revision(conn) == RBAC)
+    require(revision(conn) in (RBAC, JOURNAL))
     body = _load(conn, request_id)
     change = _recheck(conn, body)
     require(change.action in _HANDOFF and type(secret) is bytes and len(secret) == 32
@@ -273,6 +273,7 @@ def _recipient(conn, vault, request_id, secret, proofs):
 
 def complete_enrollment(database, request_id, secret, password, *, owner_signature, operator_signature):
     """Separate supervised recipient ceremony. No login session or password returned."""
+    scope = None
     require(_HASH_SLOT.acquire(blocking=False))
     try:
         path = Path(database).absolute()
@@ -281,6 +282,8 @@ def complete_enrollment(database, request_id, secret, password, *, owner_signatu
         with lock(vault / "verification.lock"):
             with exclusive(path, vault) as args, writer(path) as conn:
                 auth_store._current(conn, *args)
+                if revision(conn) == JOURNAL:
+                    scope = journal_schema.scope(conn)
                 _, change = _recipient(conn, vault, request_id, secret, proofs)
                 if change.action == "enable":
                     old, rev = conn.execute("SELECT verifier,credential_revision FROM credentials WHERE user_id=?",
@@ -292,25 +295,42 @@ def complete_enrollment(database, request_id, secret, password, *, owner_signatu
                 with writer(path) as conn:
                     _, state = auth_store._current(conn, *args)
                     body, change = _recipient(conn, vault, request_id, secret, proofs)
-                    user = change.target
-                    if change.action == "enable":
-                        conn.create_function("credential_change", 3, lambda u, rev, v: u == user and v == encoded)
-                        require(conn.execute("""UPDATE credentials SET verifier=?,
-                            credential_revision=credential_revision+1 WHERE user_id=? AND credential_revision=?""",
-                            (encoded, user, body["target_revision"][1])).rowcount == 1)
-                        _update(conn, change)
-                    else:
-                        _insert(conn, "users", user, change.login, identity.login_key(change.login),
-                               change.display, "enrolled", 1)
-                        _insert(conn, "principals", user, change.person)
-                        _insert(conn, "credentials", user, encoded, 1)
-                        if change.action == "second":
-                            _insert(conn, "global_roles", user, "Administrator")
-                    _decision(conn, body, "consumed", None, **{k: v.hex() for k, v in proofs.items()})
+                    if revision(conn) == JOURNAL:
+                        with journal.mutation(args, conn, state, "administration.recipient", request=request_id):
+                            return _complete(conn, body, change, encoded, proofs)
+                    user = _complete(conn, body, change, encoded, proofs)
                     expected = rbac_store._pending(conn, vault)
                 rbac_store._confirm(args, expected, state["buckets"], state["failures"], state["attempted"])
                 return user
-    except Exception:
+    except journal.Pending:
+        raise PendingEvidence() from None
+    except Exception as exc:
+        if scope and isinstance(exc, (Denied, identity.IdentityError, Quarantine)):
+            try:
+                journal_store._append(vault, scope, "recipient.denied", "denied",
+                                      source="unverified", params=dict(reason="refused"))
+            except Exception:
+                pass  # no result is released
         raise Denied() from None
     finally:
         _HASH_SLOT.release()
+
+
+def _complete(conn, body, change, encoded, proofs):
+    user = change.target
+    if change.action == "enable":
+        conn.create_function("credential_change", 3, lambda u, rev, v: u == user and v == encoded)
+        require(conn.execute("""UPDATE credentials SET verifier=?,
+            credential_revision=credential_revision+1 WHERE user_id=? AND credential_revision=?""",
+            (encoded, user, body["target_revision"][1])).rowcount == 1)
+        conn.create_function("credential_change", 3, None)
+        _update(conn, change)
+    else:
+        _insert(conn, "users", user, change.login, identity.login_key(change.login),
+               change.display, "enrolled", 1)
+        _insert(conn, "principals", user, change.person)
+        _insert(conn, "credentials", user, encoded, 1)
+        if change.action == "second":
+            _insert(conn, "global_roles", user, "Administrator")
+    _decision(conn, body, "consumed", None, **{k: v.hex() for k, v in proofs.items()})
+    return user

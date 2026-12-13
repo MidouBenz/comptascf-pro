@@ -4,7 +4,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from app import candidate, migrate, snapshots
 from app.candidate import Quarantine, canonical, digest, exclusive, read_record, record, writer
-from app.candidate_schema import AUTH_REVISION, TABLES, digest_rows, revision, statements
+from app.candidate_schema import AUTH_REVISION, JOURNAL, TABLES, digest_rows, revision, statements
 from app.maintenance import present, startup_pin
 from app.rbac_schema import EXTRA, RBAC
 
@@ -12,6 +12,8 @@ APPROVAL = "authorization.json"
 
 
 def security_digest(conn):
+    if revision(conn) == JOURNAL:
+        return digest_rows(conn, TABLES + EXTRA + ("generation", "operations", "audit_links"))
     return digest_rows(conn, TABLES + EXTRA if revision(conn) == RBAC else TABLES)
 
 
