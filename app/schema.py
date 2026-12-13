@@ -95,8 +95,8 @@ def inspect_schema(conn, *, allow_missing_guards=False, exact=False):
              name.lower() in ("pending_party_reversal", "missing_required_parties") for name in objects):
         raise SchemaError(f"Inconsistent schema version {version}: unexpected third-party objects.")
     if version == CANDIDATE:
-        from app.candidate_schema import statements
-        for sql in statements():
+        from app.candidate_schema import revision, statements
+        for sql in statements(revision(conn)):
             expected[sql.split()[2]] = sql
     if exact:
         expected["sqlite_sequence"] = "CREATE TABLE sqlite_sequence(name,seq)"

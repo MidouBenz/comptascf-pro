@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from app import migrate, snapshots
 from app.candidate_schema import FORMAT, cutoff, digest_rows, history_digest, statements
-from app.maintenance import CANDIDATE_HOLD, check_startup, control_dir, lock, regular, reject_candidate
+from app.maintenance import CANDIDATE_HOLD, check_startup, control_dir, lock, regular, reject_candidate, startup_pin
 from app.schema import CANDIDATE, VERSION, SchemaError, create_current, inspect_schema
 
 
@@ -153,6 +153,7 @@ def prepare(database, custody, *, owner_key: bytes, operator_key: bytes, origin:
         reject_candidate(hold.parent)
         if any(p.name != "custody.lock" for p in vault.iterdir()):
             raise Quarantine("Custody already established or interrupted.")
+        record(startup_pin(path), {"custody": str(vault)})
         if origin == "new":
             record(hold, {"stage": "creating"})
             path.touch(mode=0o600, exist_ok=False)

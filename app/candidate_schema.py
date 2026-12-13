@@ -1,4 +1,4 @@
-"""Unreleased v8/2B.2A format. No business DML or ordinary startup."""
+"""Unreleased v8 identity and authentication formats. No business DML or ordinary startup."""
 from hashlib import sha256
 import struct
 from uuid import UUID
@@ -6,6 +6,9 @@ from uuid import UUID
 from app.identity import login_key, needs_rehash, validate_name
 from app.schema import SchemaError
 
+# Keep the signed 2A enrollment format intact. Only the sealed 2B revision
+# carries this SQLite header and a connection-gated credential update trigger.
+AUTH_REVISION = 0x53434642  # SCFB
 FORMAT = "v8-2B.2A"
 TABLES = ("users", "credentials", "global_roles", "installation_state")
 BOOKS = ("settings", "companies", "fiscal_years", "accounts", "tiers", "journals",
@@ -13,7 +16,14 @@ BOOKS = ("settings", "companies", "fiscal_years", "accounts", "tiers", "journals
          "fiscal_closings", "import_batches", "import_vouchers", "pending_party_reversal")
 
 
-def statements():
+def revision(conn):
+    value = conn.execute("PRAGMA application_id").fetchone()[0]
+    if value not in (0, AUTH_REVISION):
+        raise SchemaError("Unsupported v8 revision.")
+    return value
+
+
+def statements(revision_id=0):
     yield """CREATE TABLE users (
         user_id TEXT PRIMARY KEY NOT NULL CHECK(length(user_id)=32),
         login TEXT NOT NULL, login_key TEXT NOT NULL UNIQUE,
@@ -61,6 +71,11 @@ def statements():
                 condition = f"WHEN EXISTS(SELECT 1 FROM {table}) OR bootstrap_allowed() IS NOT 1"
             elif table == "installation_state" and action == "UPDATE":
                 condition = "WHEN OLD.enrollment!='pending' OR NEW.enrollment!='sealed' OR bootstrap_allowed() IS NOT 1"
+            elif table == "credentials" and action == "UPDATE" and revision_id == AUTH_REVISION:
+                condition = """WHEN NEW.user_id IS NOT OLD.user_id OR NEW.rowid IS NOT OLD.rowid
+                    OR NEW.credential_revision != OLD.credential_revision + 1
+                    OR NEW.verifier IS OLD.verifier
+                    OR credential_change(OLD.user_id, OLD.credential_revision, NEW.verifier) IS NOT 1"""
             yield f"""CREATE TRIGGER candidate_{table}_{action.lower()} BEFORE {action} ON {table}
                 {condition} BEGIN SELECT RAISE(ABORT,'Candidate write blocked'); END"""
 
@@ -113,6 +128,9 @@ def validate(conn):
                 or any(bytes.fromhex(h).hex() != h for h in (custody, backup) if h is not None)
                 or boundary != cutoff(conn) or history != history_digest(conn)):
             raise invalid
+        authenticated_format = revision(conn) == AUTH_REVISION
+        if authenticated_format and status != "sealed":
+            raise invalid
         expected = int(status == "sealed")
         for table in ("users", "credentials", "global_roles"):
             if conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] != expected:
@@ -121,7 +139,8 @@ def validate(conn):
             row = conn.execute("""SELECT login,login_key,display_name,verifier
                 FROM users JOIN credentials USING(user_id) JOIN global_roles USING(user_id)
                 WHERE user_id=? AND status='enrolled' AND authorization_revision=1
-                AND credential_revision=1 AND role_key='Administrator'""", (user_id,)).fetchone()
+                AND (credential_revision=1 OR ?) AND role_key='Administrator'""",
+                (user_id, authenticated_format)).fetchone()
             if not row or not _uuid(user_id) or not _uuid(consumed):
                 raise invalid
             login, key, display, verifier = row

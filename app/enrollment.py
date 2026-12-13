@@ -126,7 +126,7 @@ def reconcile(database, custody):
         return _acknowledge(conn, vault, anchor)
 
 
-def _acknowledge(conn, vault, anchor):
+def _acknowledge(conn, vault, anchor, *, require_receipt=False):
     request = read_record(vault / "challenge.json")
     intent = read_record(vault / "intent.json")
     _authorize(conn, anchor, request, bytes.fromhex(intent["owner"]), bytes.fromhex(intent["operator"]))
@@ -137,7 +137,7 @@ def _acknowledge(conn, vault, anchor):
         raise Quarantine("Unresolved enrollment. Preserve all evidence.")
     receipt = dict(intent=digest(intent), consumed=row[0], user=row[1])
     destination = vault / "receipt.json"
-    if os.path.lexists(destination):
+    if require_receipt or os.path.lexists(destination):
         if read_record(destination) != receipt:
             raise Quarantine("Inconsistent receipt.")
     else:
