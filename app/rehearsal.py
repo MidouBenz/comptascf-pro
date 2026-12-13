@@ -2,12 +2,13 @@
 from contextlib import contextmanager
 import sqlite3
 
-from app import audit, journal_schema
+from app import audit, chart_policy, journal_schema, posting_policy
 from app.accounting_engine import AccountingEngine
 from app.authorization import Authorization, Scope, _scope, require
 from app.candidate import digest
 from app.candidate_schema import JOURNAL, cutoff, revision
 from app.database import Database, prepare_entry_amounts
+from app.context import AccountingValidationError, identifier, require_year
 from app.event_format import check
 
 
@@ -87,7 +88,8 @@ def _expected(kind, entry, old, inserted):
             *(("entry_line.created", i) for i in inserted)]
 
 
-def _execute(conn, scope, evidence, *, date=None, lines=None, reason=None):
+def _execute(conn, scope, evidence, *, date=None, lines=None, reason=None,
+             reference="", description="", document_date=""):
     intent, details = evidence
     kind = intent["kind"]
     entry = _next(conn, "entries") if kind == "draft.create" else scope.entry
@@ -100,6 +102,10 @@ def _execute(conn, scope, evidence, *, date=None, lines=None, reason=None):
             require(type(line) is dict and line.keys() <= {"account_code", "tiers_id", "debit", "credit"}
                     and type(line.get("account_code")) is str
                     and all(type(v) in (str, int, type(None)) for v in line.values()))
+        require(all(type(v) is str for v in (reference, description, document_date)))
+        require(not description or posting_policy.meaningful(description, 240))
+        reference = posting_policy.locator(document_date, reference)
+        lines = [line.copy() for line in lines]
         prepared, _ = prepare_entry_amounts(lines)
         require(len(lines) == len(prepared))
         first = _next(conn, "entry_lines")
@@ -117,12 +123,23 @@ def _execute(conn, scope, evidence, *, date=None, lines=None, reason=None):
     expected = _expected(kind, entry, old, inserted)
     with _authority(conn, intent, entry, old, len(inserted)) as db:
         if kind == "entry.validate":
+            stored = db.get_entry(entry, company_id=scope.company, fiscal_year_id=scope.year)
+            posting_policy.verify_locator(stored["reference"], stored["description"])
+            lines = stored["lines"]
+            journal = conn.execute("SELECT * FROM journals WHERE id=?", (stored["journal_id"],)).fetchone()
+            require(not posting_policy.is_opening(journal))
+            posting_policy.positions(journal, lines)
+        if kind != "draft.delete":
+            accounts = {a["code"]: a for a in db.get_accounts(scope.company)}
+            for line in lines:
+                chart_policy.eligible(accounts.get(line["account_code"]), accounts, scope.company, protected=True)
+        if kind == "entry.validate":
             Database._post_draft(db, entry, company_id=scope.company, fiscal_year_id=scope.year)
         elif kind == "draft.delete":
             check(conn.execute("DELETE FROM entries WHERE id=? AND status='draft'", (entry,)).rowcount == 1)
         else:
             check(entry == Database._save_entry(db, scope.company, scope.year, scope.journal, date,
-                                                "", "SCFD", lines, "draft", scope.entry))
+                                                reference, description, lines, "draft", scope.entry))
     rows = journal_schema.effects(conn, start)
     check([(r[1], r[2]) for r in rows] == expected)
     for r in rows:
@@ -133,15 +150,17 @@ def _execute(conn, scope, evidence, *, date=None, lines=None, reason=None):
 
 
 class Rehearsal(Authorization):
-    def create(self, token, company, year, journal, date, lines):
+    def create(self, token, company, year, journal, date, lines, reference="", description="", document_date=""):
         scope = Scope(company, year, journal=journal)
         with self._operation(token, book=("draft.create", scope)) as (conn, _, evidence):
-            return _execute(conn, scope, evidence, date=date, lines=lines)
+            return _execute(conn, scope, evidence, date=date, lines=lines, reference=reference,
+                            description=description, document_date=document_date)
 
-    def edit(self, token, company, year, entry, journal, date, lines):
+    def edit(self, token, company, year, entry, journal, date, lines, reference="", description="", document_date=""):
         scope = Scope(company, year, entry, journal=journal)
         with self._operation(token, book=("draft.edit", scope)) as (conn, _, evidence):
-            return _execute(conn, scope, evidence, date=date, lines=lines)
+            return _execute(conn, scope, evidence, date=date, lines=lines, reference=reference,
+                            description=description, document_date=document_date)
 
     def delete(self, token, company, year, entry, reason):
         scope = Scope(company, year, entry)
@@ -152,6 +171,35 @@ class Rehearsal(Authorization):
         scope = Scope(company, year, entry)
         with self._operation(token, book=("entry.validate", scope)) as (conn, _, evidence):
             return _execute(conn, scope, evidence)
+
+    def chart_review(self, token, company, year):
+        """Read only the scoped policy projection. No labels from arbitrary local masters."""
+        details = {}
+        with self._operation(token, read="policy.check", details=details,
+                             context=dict(company=company, years=[year])) as (conn, user):
+            require(revision(conn) == JOURNAL)
+            _scope(conn, user, "master.view", Scope(company))
+            _scope(conn, user, "entry.view", Scope(company, identifier(year)))
+            try:
+                conn.row_factory = sqlite3.Row
+                fy = require_year(conn, year, company)
+                accounts = {a["code"]: a for a in _Books(conn).get_accounts(company)}
+                used = {r[0] for r in conn.execute("""SELECT DISTINCT l.account_code FROM entry_lines l
+                    JOIN entries e ON e.id=l.entry_id WHERE e.company_id=? AND e.fiscal_year_id=?""",
+                    (company, year))}
+                rows = []
+                for code, a in accounts.items():
+                    try:
+                        chart_policy.eligible(a, accounts, company, protected=True)
+                        reason = "err_closed_year" if fy["is_closed"] else "chart_eligible"
+                    except AccountingValidationError as exc:
+                        reason = str(exc)
+                    rows.append((code, a["parent_code"], a["account_type"], a["is_active"],
+                                 a["is_tiers_required"], code in used, reason))
+                details.update(count=len(rows), selection=digest(["master.view", company, year, rows]))
+                return tuple(rows)
+            finally:
+                conn.row_factory = None
 
     def trial_totals(self, token, company, year, comparison=None):
         years = [year] if comparison is None else [year, comparison]

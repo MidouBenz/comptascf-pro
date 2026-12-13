@@ -13,10 +13,11 @@ from typing import Any
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from app.context import AccountingValidationError, ContextError
+from app import chart_policy as chart
+from app.context import AccountingValidationError, ContextError, identifier, snapshot
 from app.database import Database, prepare_entry_amounts
 from app.excel_rows import ExcelError, calendar_date, norm, read_rows, text
-from app.import_batches import Bindings, commit_batch, import_scope, validate_batch
+from app.import_batches import Bindings, commit_batch, fingerprint, import_scope, validate_batch
 from app.money import ZERO, exact_calculation, parse_amount_cell
 
 
@@ -79,8 +80,12 @@ def _accounts(source):
     rows = []
     for n, data in read_rows(source, ACCOUNT_ALIASES, ["code"]):
         code = text(data["code"])
-        if not code or not code[0].isdecimal() or not 1 <= int(code[0]) <= 7:
-            raise ExcelError("excel_invalid", f"code = {code}", n)
+        if code != data["code"] or (data.get("parent_code") and data["parent_code"] != text(data["parent_code"])):
+            raise ExcelError("excel_invalid", "code / parent", n)
+        try:
+            chart.validate_code(code)
+        except AccountingValidationError as exc:
+            raise ExcelError(str(exc), "code", n) from exc
         ar, fr, en = (text(data.get("label_" + lang)) for lang in ("ar", "fr", "en"))
         if not (ar or fr or en):
             raise ExcelError("excel_missing", "label_ar / label_fr / label_en", n)
@@ -172,7 +177,7 @@ def generate_entries_template(filepath: str | Path) -> Path:
 
 
 @exact_calculation()
-def _entries(source, default_journal, default_date):
+def _entries(source, default_journal, default_date, *, recorded_reference=""):
     groups = {}
     explicit = {}
     last_key = None
@@ -183,7 +188,10 @@ def _entries(source, default_journal, default_date):
             raise ExcelError("excel_missing", "account_code" if not code else "journal_code", n)
         raw_date = data.get("entry_date")
         day = calendar_date(raw_date if text(raw_date) else default_date, n)
-        ref = text(data.get("reference", "IMP-001"))
+        if code != data["account_code"]:
+            raise ExcelError("err_chart_code", row=n)
+        # Only the read-only trace can supply a reference from an original audit image.
+        ref = text(data.get("reference", recorded_reference))
         desc = text(data.get("description", f"Import {ref}"))
         voucher_id = text(data.get("voucher_id"))
         header = (journal, day, ref)
@@ -283,12 +291,6 @@ def preview_import(db, mode, company_id, filepath, fiscal_year_id=None, default_
     digest = sha256(source).hexdigest()
     with db.conn:
         db.conn.execute("BEGIN")
-        if mode == "accounts":
-            # A missing column or blank cell must never clear an existing requirement.
-            flags = {a["code"]: a["is_tiers_required"] for a in db.get_accounts(company_id)}
-            for _, item in rows:
-                if item["is_tiers_required"] is None:
-                    item["is_tiers_required"] = flags.get(item["code"], 0)
         context = validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows)
         if mode == "entries" and year != context.year:
             raise ExcelError("excel_changed")
@@ -334,3 +336,28 @@ def import_entries_from_excel(
     status: str = "validated",
 ) -> tuple[int, list[str]]:
     return import_excel(db, "entries", company_id, filepath, fiscal_year_id, default_journal, default_date, status)
+
+
+def source_rows(db, company, year, entry, workbook, *, default_journal="OD", default_date=""):
+    """Reconstruct original v7 worksheet coordinates, even after a draft was edited or deleted."""
+    with snapshot(db.conn):
+        _, fy = import_scope(db, "entries", company, year)
+        row = db.conn.execute("""SELECT v.operation_id,v.fingerprint,b.file_sha256,
+            json_extract(a.after_json,'$.reference') AS original_reference FROM import_vouchers v
+            JOIN import_batches b USING(operation_id,company_id,fiscal_year_id)
+            JOIN audit_log a ON a.operation_id=v.operation_id AND a.event_type='entry.created'
+                AND a.entity_id=v.entry_id AND a.company_id=v.company_id AND a.fiscal_year_id=v.fiscal_year_id
+            WHERE v.company_id=? AND v.fiscal_year_id=? AND v.entry_id=?""",
+            (company, year, identifier(entry))).fetchone()
+        if not row:
+            raise ExcelError("excel_history")
+    source = Path(workbook).read_bytes()
+    if sha256(source).hexdigest() != row["file_sha256"]:
+        raise ExcelError("excel_changed")
+    parsed = _entries(source, default_journal, default_date or fy["start_date"],
+                      recorded_reference=row["original_reference"])
+    matches = [v for _, v in parsed if fingerprint(v) == row["fingerprint"]]
+    if len(matches) != 1:
+        raise ExcelError("excel_history")
+    return dict(batch=row["operation_id"], entry=entry, sha256=row["file_sha256"],
+                rows=tuple(line["row"] for line in matches[0]["lines"]))

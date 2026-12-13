@@ -6,6 +6,7 @@ import json
 import sqlite3
 from unicodedata import normalize
 
+from app import chart_policy as chart, posting_policy
 from app.context import AccountingValidationError, require_company, require_year, scoped_read
 from app.database import LinePartyError, _atomic_write
 from app.excel_rows import ExcelError
@@ -19,6 +20,7 @@ class Bindings:
     company: dict
     year: dict | None
     records: list
+    chart_revision: int
 
 
 def _canonical(value):
@@ -44,7 +46,7 @@ def _by_code(records):
     return lookup
 
 
-def _entries(db, company, year, rows, digest, accounts):
+def _entries(db, company, year, rows, digest, accounts, status):
     scope = (company, year["id"])
     if db.conn.execute("""SELECT 1 FROM import_batches
             WHERE company_id=? AND fiscal_year_id=? AND file_sha256=?""", (*scope, digest)).fetchone():
@@ -68,6 +70,10 @@ def _entries(db, company, year, rows, digest, accounts):
             account = accounts.get(line["account_code"])
             if not account or account["account_type"] != "detail" or account["is_active"] != 1:
                 raise ExcelError("err_account_invalid", line["account_code"], line["row"])
+            try:
+                chart.eligible(account, accounts, company)
+            except AccountingValidationError as exc:
+                raise ExcelError(str(exc), line["account_code"], line["row"]) from exc
             code = line["tiers_code"]
             party = tiers.get(code)
             if code and not party:
@@ -76,6 +82,14 @@ def _entries(db, company, year, rows, digest, accounts):
             if missing_party(account, party_id):
                 raise ExcelError("err_party_required", line["account_code"], line["row"])
             lines.append({**line, "tiers_id": party_id})
+        if status == "validated" or posting_policy.is_opening(journal):
+            try:
+                if status == "validated":
+                    posting_policy.final_validation(journal, v["reference"], lines)
+                else:
+                    posting_policy.positions(journal, lines)
+            except AccountingValidationError as exc:
+                raise ExcelError(str(exc), row=n) from exc
         identity = fingerprint(v)
         if identity in seen or db.conn.execute("""SELECT 1 FROM import_vouchers
                 WHERE company_id=? AND fiscal_year_id=? AND fingerprint=?""", (*scope, identity)).fetchone():
@@ -122,6 +136,8 @@ def _masters(db, mode, company, rows, accounts):
             path.add(parent)
             parent = parents[parent]
         if old:
+            if item["is_tiers_required"] is None:
+                item["is_tiers_required"] = old["is_tiers_required"]
             usage, missing = db.conn.execute("""
                 SELECT max(y.is_closed=1 OR c.opening_id IS NOT NULL), max(l.tiers_id IS NULL)
                 FROM entry_lines l
@@ -136,7 +152,34 @@ def _masters(db, mode, company, rows, accounts):
             if usage and (old["class_num"] != int(code[0]) or old["is_active"] != 1
                           or old["normal_side"] != item["normal_side"] or old["account_type"] != item["account_type"]):
                 raise ExcelError("err_closed_year", code, n)
+    if mode == "accounts":
+        prospective = projected_accounts(company, accounts, rows)
+        for (n, item), old in zip(rows, prior, strict=True):
+            code = item["code"]
+            try:
+                chart.check_master(code, item["account_type"], item["parent_code"], item["is_tiers_required"])
+                if item["parent_code"] and not code.startswith(item["parent_code"]):
+                    # Preserve v7 intra-file aliases only. Posting never accepts these links.
+                    chart.check(item["parent_code"] in seen, "err_chart_parent")
+                flag = chart.party_policy(company, code, item["parent_code"], item["is_tiers_required"],
+                                          prospective, legacy_links=True)
+                item["is_tiers_required"] = flag
+                prospective[code]["is_tiers_required"] = flag
+                chart.check_change(db.conn, old, prospective[code])
+            except AccountingValidationError as exc:
+                raise ExcelError(str(exc), code, n) from exc
     return prior
+
+
+def projected_accounts(company, accounts, rows):
+    result = accounts.copy()
+    for _, item in rows:
+        code = item["code"]
+        proposed = dict(item, company_id=company, class_num=int(code[0]), is_active=1)
+        if item["is_tiers_required"] is None and code in accounts:
+            proposed["is_tiers_required"] = accounts[code]["is_tiers_required"]
+        result[code] = proposed
+    return result
 
 
 @scoped_read
@@ -159,10 +202,10 @@ def validate_batch(db, mode, company_id, fiscal_year_id, status, digest, rows):
             raise ExcelError("err_closed_year")
         if status not in ("draft", "validated"):
             raise ExcelError("excel_invalid", f"status = {status}")
-        records = _entries(db, company_id, year, rows, digest, accounts)
+        records = _entries(db, company_id, year, rows, digest, accounts, status)
     else:
         records = _masters(db, mode, company_id, rows, accounts)
-    return Bindings(company, year, records)
+    return Bindings(company, year, records, chart.revision(db.conn, company_id))
 
 
 @_atomic_write
@@ -180,10 +223,13 @@ def commit_batch(db, plan):
     operation = db.conn.execute("SELECT operation_id FROM audit_meta WHERE id=1").fetchone()[0]
     year = plan.fiscal_year_id if plan.mode == "entries" else None
     vouchers = []
+    if plan.mode == "accounts":
+        accounts = {a["code"]: a for a in db.get_accounts(plan.company_id)}
+        projected = projected_accounts(plan.company_id, accounts, plan.rows)
     for (n, item), resolved in zip(plan.rows, context.records, strict=True):
         try:
             if plan.mode == "accounts":
-                db._upsert_account(plan.company_id, **item)
+                db._upsert_account(plan.company_id, **item, batch_accounts=projected)
             elif plan.mode == "tiers":
                 db._upsert_tiers(plan.company_id, **item)
             else:

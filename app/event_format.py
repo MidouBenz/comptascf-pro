@@ -8,7 +8,9 @@ from uuid import UUID, uuid4
 from app.candidate import Quarantine, canonical
 from app.snapshots import utc
 
-BUILD = "2B.3-dev.1"
+BUILD = "2B.4.1-dev.1"
+# Ordered stream generations. Keep the exact signed predecessors readable.
+POLICIES = {"2B.3-dev.1": "2B.3/1", "2B.4-dev.1": "2B.4/1", BUILD: "2B.4.1/1"}
 ZERO = "0" * 64
 BOOKS = {"draft.create", "draft.edit", "draft.delete", "entry.validate"}
 ADMIN = {"administration." + name for name in (
@@ -81,7 +83,11 @@ def head(events):
 
 
 def _header(scope, stream, prior, event, timestamp, kind, operation, correlation, outcome,
-            actor, session, source, company, years, params):
+            actor, session, source, company, years, params, *, build=BUILD):
+    check(build in POLICIES)
+    if prior:
+        order = tuple(POLICIES)
+        check(order.index(build) >= order.index(prior[-1]["build"]))
     check(stream in ("operations", "events") and kind in KINDS and outcome in STAGES)
     check(all(valid_id(i) for i in (*scope, event, operation, correlation)))
     installation, lineage, generation = scope
@@ -122,7 +128,7 @@ def _header(scope, stream, prior, event, timestamp, kind, operation, correlation
     category = ("accounting" if kind in BOOKS else "consultation" if kind in READS else
                 "administration" if kind in ADMIN else "security" if kind in AUTH else "maintenance")
     seq, previous = head(prior)
-    body = dict(format=1, schema="8-SCFD", build=BUILD, policy="2B.3/1", stream=stream,
+    body = dict(format=1, schema="8-SCFD", build=build, policy=POLICIES[build], stream=stream,
                 installation=installation, lineage=lineage, generation=generation, sequence=seq+1,
                 previous=previous, event=event, operation=operation, correlation=correlation,
                 timestamp=timestamp, anomaly=anomaly, category=category, kind=kind, outcome=outcome,
@@ -147,7 +153,7 @@ def chain(conn, scope, stream):
         data = json.loads(raw)
         item = _header(scope, stream, events, event, data["timestamp"], data["kind"], operation,
                        data["correlation"], data["outcome"], data["actor"], data["session"],
-                       data["source"], data["company"], data["years"], data["params"])
+                       data["source"], data["company"], data["years"], data["params"], build=data["build"])
         check(item["sequence"] == seq and canonical(item).decode() == raw)
         events.append(item)
     return events

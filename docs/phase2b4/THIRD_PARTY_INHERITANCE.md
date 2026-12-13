@@ -1,0 +1,7 @@
+# G13 auxiliary accounts
+
+Application policy derives six mandatory trade roots from the approved seed (401, 404, 409, 411, 416, 419). Descendants inherit the requirement even through skipped intermediate digits or absent parent links. A declared mandatory local ancestor also imposes its flag. An omitted flag inherits on creation. An explicit weakening fails. Optional descendants can require more detail. Reject inconsistent changes affecting children and used masters. The six-root rule is application policy pending review of 408/418 and entity subdivisions.
+
+Both Excel stages and direct writes enforce the same line ownership and company membership. The UI hint cannot authorize a missing party. Existing v7 configurable root flags continue to govern original accounts, as exercised by test_mixed_auxiliary_balances_two_rollovers. A new explicit weakening of a mandatory root through master management is refused. A changed root fails the SCFD seed comparison. Existing v7 SQL triggers enforce stored flags. New inheritance and hierarchy checks on legacy application paths are not new SQL guards.
+
+Review chart_review.inventory findings by company/year, line ID and signed centimes alongside missing_required_parties. A historical 0.01 DZD missing 530 party remains NULL on line 24 in test_migration_null_party. No placeholder record or inferred owner. Repair an editable draft with evidence, or use the existing exact inverse where eligible. Preserve both sides of an inverse. Unresolved carry-forward requiring a party remains blocked.

@@ -1,0 +1,56 @@
+{
+"accounts": [
+[1, 1, "530", "", "", "Test", 5, "", "detail", "D", 0, 1],
+[2, 1, "700", "", "", "Test", 7, "", "detail", "D", 0, 1]
+],
+"audit_log": [
+[1, "2026-12-13T20:04:17.565Z", "company.created", "company", 1, 1, null, null, "{\"id\":1,\"code\":\"C\",\"name\":\"Synthetic\",\"nif\":\"\",\"nis\":\"\",\"rc\":\"\",\"ai\":\"\",\"address\":\"\",\"activity\":\"\",\"currency\":\"DZD\",\"created_at\":\"2026-12-13 20:04:17\"}", null, "6c1a5a9cbfd2e67aefbb25f79e9b5ed8", "sqlite"],
+[2, "2026-12-13T20:04:17.580Z", "fiscal_year.created", "fiscal_year", 1, 1, 1, null, "{\"id\":1,\"company_id\":1,\"year_label\":\"2026\",\"start_date\":\"2026-01-01\",\"end_date\":\"2026-12-31\",\"is_closed\":0,\"created_at\":\"2026-12-13 20:04:17\"}", null, "590b481cc77ca03500938c02d7274de0", "sqlite"],
+[3, "2026-12-13T20:04:17.590Z", "journal.created", "journal", 1, 1, null, null, "{\"id\":1,\"company_id\":1,\"code\":\"OD\",\"name_ar\":\"\",\"name_fr\":\"\",\"name_en\":\"General\",\"journal_type\":\"general\",\"counterpart_account\":\"\"}", null, "2f960969d613da4b51ba8c025494e368", "sqlite"],
+[4, "2026-12-13T20:04:17.592Z", "third_party.created", "third_party", 1, 1, null, null, "{\"id\":1,\"company_id\":1,\"code\":\"A\",\"name\":\"Party\",\"tiers_type\":\"client\",\"nif\":\"\",\"rc\":\"\",\"phone\":\"\",\"address\":\"\",\"account_code\":\"411\"}", null, "cf2b741122b8d1444671bda4ea66d97f", "sqlite"],
+[5, "2026-12-13T20:04:17.595Z", "account.created", "account", 1, 1, null, null, "{\"id\":1,\"company_id\":1,\"code\":\"530\",\"label_ar\":\"\",\"label_fr\":\"\",\"label_en\":\"Test\",\"class_num\":5,\"parent_code\":\"\",\"account_type\":\"detail\",\"normal_side\":\"D\",\"is_tiers_required\":0,\"is_active\":1}", null, "8e31cdebbfc2b8cf741e4622775bc044", "sqlite"],
+[6, "2026-12-13T20:04:17.597Z", "account.created", "account", 2, 1, null, null, "{\"id\":2,\"company_id\":1,\"code\":\"700\",\"label_ar\":\"\",\"label_fr\":\"\",\"label_en\":\"Test\",\"class_num\":7,\"parent_code\":\"\",\"account_type\":\"detail\",\"normal_side\":\"D\",\"is_tiers_required\":0,\"is_active\":1}", null, "84cf282e4d88288d19fb94c92024b1e4", "sqlite"],
+[7, "2026-12-13T20:04:17.609Z", "entry.created", "entry", 1, 1, 1, null, "{\"id\":1,\"company_id\":1,\"fiscal_year_id\":1,\"journal_id\":1,\"entry_number\":\"OD-2026-0001\",\"entry_date\":\"2026-01-02\",\"reference\":\"A\",\"description\":\"Sale\",\"status\":\"draft\",\"total_debit_centimes\":30,\"total_credit_centimes\":30,\"created_at\":\"2026-12-13 20:04:17\"}", null, "caa0cb4ab152f059eba2f57833342cc4", "sqlite"],
+[8, "2026-12-13T20:04:17.612Z", "entry_line.created", "entry_line", 1, 1, 1, null, "{\"id\":1,\"entry_id\":1,\"line_no\":1,\"account_code\":\"530\",\"tiers_id\":1,\"label\":\"Sale\",\"debit_centimes\":10,\"credit_centimes\":0}", null, "caa0cb4ab152f059eba2f57833342cc4", "sqlite"],
+[9, "2026-12-13T20:04:17.613Z", "entry_line.created", "entry_line", 2, 1, 1, null, "{\"id\":2,\"entry_id\":1,\"line_no\":2,\"account_code\":\"530\",\"tiers_id\":null,\"label\":\"Sale\",\"debit_centimes\":20,\"credit_centimes\":0}", null, "caa0cb4ab152f059eba2f57833342cc4", "sqlite"],
+[10, "2026-12-13T20:04:17.613Z", "entry_line.created", "entry_line", 3, 1, 1, null, "{\"id\":3,\"entry_id\":1,\"line_no\":3,\"account_code\":\"700\",\"tiers_id\":null,\"label\":\"Sale\",\"debit_centimes\":0,\"credit_centimes\":30}", null, "caa0cb4ab152f059eba2f57833342cc4", "sqlite"],
+[11, "2026-12-13T20:04:17.622Z", "entry_line.updated", "entry_line", 1, 1, 1, "{\"id\":1,\"entry_id\":1,\"line_no\":1,\"account_code\":\"530\",\"tiers_id\":1,\"label\":\"Sale\",\"debit_centimes\":10,\"credit_centimes\":0}", "{\"id\":1,\"entry_id\":1,\"line_no\":5,\"account_code\":\"530\",\"tiers_id\":1,\"label\":\"  1  \",\"debit_centimes\":10,\"credit_centimes\":0}", null, null, "sqlite"],
+[12, "2026-12-13T20:04:17.622Z", "entry_line.updated", "entry_line", 2, 1, 1, "{\"id\":2,\"entry_id\":1,\"line_no\":2,\"account_code\":\"530\",\"tiers_id\":null,\"label\":\"Sale\",\"debit_centimes\":20,\"credit_centimes\":0}", "{\"id\":2,\"entry_id\":1,\"line_no\":10,\"account_code\":\"530\",\"tiers_id\":null,\"label\":\"  2  \",\"debit_centimes\":20,\"credit_centimes\":0}", null, null, "sqlite"],
+[13, "2026-12-13T20:04:17.622Z", "entry_line.updated", "entry_line", 3, 1, 1, "{\"id\":3,\"entry_id\":1,\"line_no\":3,\"account_code\":\"700\",\"tiers_id\":null,\"label\":\"Sale\",\"debit_centimes\":0,\"credit_centimes\":30}", "{\"id\":3,\"entry_id\":1,\"line_no\":15,\"account_code\":\"700\",\"tiers_id\":null,\"label\":\"  3  \",\"debit_centimes\":0,\"credit_centimes\":30}", null, null, "sqlite"],
+[14, "2026-12-13T20:04:17.624Z", "entry.updated", "entry", 1, 1, 1, "{\"id\":1,\"company_id\":1,\"fiscal_year_id\":1,\"journal_id\":1,\"entry_number\":\"OD-2026-0001\",\"entry_date\":\"2026-01-02\",\"reference\":\"A\",\"description\":\"Sale\",\"status\":\"draft\",\"total_debit_centimes\":30,\"total_credit_centimes\":30,\"created_at\":\"2026-12-13 20:04:17\"}", "{\"id\":1,\"company_id\":1,\"fiscal_year_id\":1,\"journal_id\":1,\"entry_number\":\"OD-2026-0001\",\"entry_date\":\"2026-01-02\",\"reference\":null,\"description\":\"Sale\",\"status\":\"draft\",\"total_debit_centimes\":30,\"total_credit_centimes\":30,\"created_at\":\"2026-12-13 20:04:17\"}", null, null, "sqlite"],
+[15, "2026-12-13T20:04:17.631Z", "entry.validated", "entry", 1, 1, 1, "{\"id\":1,\"company_id\":1,\"fiscal_year_id\":1,\"journal_id\":1,\"entry_number\":\"OD-2026-0001\",\"entry_date\":\"2026-01-02\",\"reference\":null,\"description\":\"Sale\",\"status\":\"draft\",\"total_debit_centimes\":30,\"total_credit_centimes\":30,\"created_at\":\"2026-12-13 20:04:17\"}", "{\"id\":1,\"company_id\":1,\"fiscal_year_id\":1,\"journal_id\":1,\"entry_number\":\"OD-2026-0001\",\"entry_date\":\"2026-01-02\",\"reference\":null,\"description\":\"Sale\",\"status\":\"validated\",\"total_debit_centimes\":30,\"total_credit_centimes\":30,\"created_at\":\"2026-12-13 20:04:17\"}", null, "f2ba5d482475dc1c289880d4817672ea", "sqlite"]
+],
+"audit_meta": [
+[1, "2026-12-13T20:04:17.498Z", null, 0]
+],
+"companies": [
+[1, "C", "Synthetic", "", "", "", "", "", "", "DZD", "2026-12-13 20:04:17"]
+],
+"entries": [
+[1, 1, 1, 1, "OD-2026-0001", "2026-01-02", null, "Sale", "validated", 30, 30, "2026-12-13 20:04:17"]
+],
+"entry_lines": [
+[1, 1, 5, "530", 1, "  1  ", 10, 0],
+[2, 1, 10, "530", null, "  2  ", 20, 0],
+[3, 1, 15, "700", null, "  3  ", 0, 30]
+],
+"fiscal_years": [
+[1, 1, "2026", "2026-01-01", "2026-12-31", 0, "2026-12-13 20:04:17"]
+],
+"journals": [
+[1, 1, "OD", "", "", "General", "general", ""]
+],
+"sqlite_sequence": [
+["audit_log", 15],
+["companies", 1],
+["fiscal_years", 1],
+["journals", 1],
+["tiers", 1],
+["accounts", 2],
+["entries", 1],
+["entry_lines", 3]
+],
+"tiers": [
+[1, 1, "A", "Party", "client", "", "", "", "", "411"]
+]
+}

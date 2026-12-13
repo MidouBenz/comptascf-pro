@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.context import ContextError, snapshot
+from app import chart_policy as chart
 from app.database import AccountingValidationError, Database, LinePartyError
 from app.exporters import export_html_to_pdf, export_table_to_excel
 from app.i18n import account_label, fmt_amount, is_rtl, journal_name, tr
@@ -347,7 +348,14 @@ class JournalsEntryView(QWidget):
     def _reload_caches(self) -> None:
         if not self.company_id:
             return
-        self._accounts_cache = self.db.get_accounts(self.company_id, only_detail=True)
+        accounts = {a["code"]: a for a in self.db.get_accounts(self.company_id)}
+        self._accounts_cache = []
+        for account in accounts.values():
+            try:
+                chart.eligible(account, accounts, self.company_id)
+            except AccountingValidationError:
+                continue
+            self._accounts_cache.append(account)
         self._required_accounts = {a["code"] for a in self._accounts_cache if a["is_tiers_required"]}
         self._tiers_cache = self.db.get_tiers(self.company_id)
         self._journals_cache = self.db.get_journals(self.company_id)
@@ -509,7 +517,7 @@ class JournalsEntryView(QWidget):
         # Editable combos retain the previous index while a new code is typed.
         if combo.currentText() == combo.itemText(combo.currentIndex()):
             return combo.currentData() or ""
-        return combo.currentText().strip().split("—")[0].strip().split(" ")[0]
+        return combo.currentText()
 
     def _append_line(
         self,
@@ -821,7 +829,7 @@ class JournalsEntryView(QWidget):
         if not self.editing_entry_id:
             return
         self._begin_new_entry()
-        self.ref_edit.setText(self.ref_edit.text() + "-COPY")
+        self.ref_edit.clear()
 
     def _validate_selected(self) -> None:
         eid = self.editing_entry_id

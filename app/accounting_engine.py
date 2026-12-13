@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from app import closing
+from app.chart_policy import historical_details
 from app.context import DERIVE, require_year, scoped_read
 from app.database import AccountingValidationError, Database
 from app.money import ZERO, MoneyError, dzd_row, exact_calculation
@@ -177,7 +178,7 @@ class AccountingEngine:
         eff_from = from_date or fy["start_date"]
         eff_to = to_date or fy["end_date"]
 
-        accounts = self.db.get_accounts(company_id, class_num=class_num, only_detail=True)
+        accounts = historical_details(self.db.get_accounts(company_id, class_num=class_num))
         lines = self._fetch_posted_lines(
             fiscal_year_id,
             company_id=company_id,

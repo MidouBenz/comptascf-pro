@@ -128,6 +128,10 @@ class SecurityWindow(QWidget):
         self.lock_button, self.logout_button = QPushButton(), QPushButton()
         row.addWidget(self.lock_button)
         row.addWidget(self.logout_button)
+        self.chart_panel = None
+        self.chart_button = QPushButton()
+        self.chart_button.clicked.connect(self.open_chart)
+        row.addWidget(self.chart_button)
         self.journal_panel = None
         self.journal_button = QPushButton()
         self.journal_button.clicked.connect(self.open_journal)
@@ -189,6 +193,11 @@ class SecurityWindow(QWidget):
         from app.ui.journal import TEXT
         if self.journal_panel and index != self.journal_panel.index:
             self.journal_panel.close()
+        from app.i18n import tr as translate
+        if self.chart_panel and self.chart_panel.lang != language:
+            self.chart_panel.close()
+        self.chart_button.setText(translate("nav_accounts", language))
+        self.chart_button.setVisible(bool(self._token and self.auth._journal))
         self.journal_button.setText(TEXT["title"][index])
         self.journal_button.setVisible(bool(self._token and self.auth._journal))
         self.admin_button.setText(tr("admin"))
@@ -212,6 +221,19 @@ class SecurityWindow(QWidget):
         message = ("pending" if self.auth.pending_evidence else
                    "incident" if self.auth.evidence_incident else self._message)
         self.message.setText(tr(message).format(self._seconds) if message else "")
+
+    def open_chart(self):
+        from app.ui.chart_review import ChartDialog
+        try:
+            if not self.chart_panel:
+                self.chart_panel = ChartDialog(self)
+            else:
+                self.chart_panel.refresh()
+            self.chart_panel.show()
+            self.chart_panel.raise_()
+        except Denied:
+            self._message = "denied"
+            self._translate()
 
     def open_journal(self):
         from app.ui.journal import JournalDialog
@@ -334,6 +356,8 @@ class SecurityWindow(QWidget):
             self._activity = False
 
     def _reset(self, message):
+        if self.chart_panel:
+            self.chart_panel.close()
         if self.journal_panel:
             self.journal_panel.close()
         if self.panel:
