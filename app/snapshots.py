@@ -120,8 +120,8 @@ def check_connection(conn):
                   *(import_statements() if version >= 6 else ()),
                   *(party_statements() if version >= 7 else ()))
     if version == CANDIDATE:
-        from app.candidate_schema import statements as candidate_statements
-        statements += tuple(candidate_statements())
+        from app.candidate_schema import revision, statements as candidate_statements
+        statements += tuple(candidate_statements(revision(conn)))
     expected = {sql.strip() for sql in statements if sql.strip().startswith("CREATE TRIGGER")}
     actual = {row[0] for row in conn.execute("SELECT sql FROM sqlite_schema WHERE type='trigger'")}
     if actual != expected:

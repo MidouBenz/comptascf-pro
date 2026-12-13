@@ -70,8 +70,27 @@ def check_startup(root):
 CANDIDATE_HOLD = "candidate-v8.json"
 
 
+DEFAULT_DATABASE = Path(__file__).resolve().parent.parent / "data" / "compta_scf.db"
+
+
+def startup_pin(database):
+    # The desktop route must survive even replacement of the whole data directory.
+    if database == DEFAULT_DATABASE:
+        return database.parent.parent / ".comptascf-security.json"
+    return database.with_name(database.name + ".security.json")
+
+
+def present(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def reject_candidate(root):
-    if os.path.lexists(root / CANDIDATE_HOLD):
+    database = root.with_name(root.name.removesuffix(".maintenance"))
+    if present(root / CANDIDATE_HOLD) or present(startup_pin(database)):
         raise MaintenanceError("Schema v8 development hold. Accounting and replacement are blocked.")
 
 

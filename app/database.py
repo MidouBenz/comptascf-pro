@@ -16,7 +16,7 @@ from app.context import (
     require_owner, require_year, scoped_read,
 )
 from app.i18n import tr
-from app.maintenance import database_session
+from app.maintenance import DEFAULT_DATABASE, database_session
 from app.money import MAX_CENTIMES, MoneyError, dzd_row, to_centimes
 from app.party_guards import missing_party
 from app.reversals import valid_reason
@@ -97,9 +97,8 @@ class Database:
 
     def __init__(self, db_path: str | Path | None = None) -> None:
         if db_path is None:
-            base_dir = Path(__file__).resolve().parent.parent / "data"
-            base_dir.mkdir(parents=True, exist_ok=True)
-            db_path = base_dir / "compta_scf.db"
+            db_path = DEFAULT_DATABASE
+            db_path.parent.mkdir(parents=True, exist_ok=True)
         elif str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db_path = str(Path(db_path).resolve()) if str(db_path) != ":memory:" else ":memory:"

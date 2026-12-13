@@ -43,3 +43,8 @@ Thumbs.db
 *.scf.bak.json
 *.scf-part*
 *.db-journal
+
+# Candidate startup routing and disposable security demonstrations
+.comptascf-security.json
+*.db.security.json
+.security-demo/
