@@ -14,6 +14,21 @@ Existing .venv, Python 3.12.14, Linux 6.18.64 x86_64, glibc 2.41, SQLite 3.53.1,
 
 The strict expected failure remains tests/test_phase0_diagnostics.py::test_iss011_bilan_handles_all_scf_balance_sheet_classes. [Independent baseline and preservation](HISTORICAL_PRESERVATION_REPORT.md). No Windows run. No SCFE test result.
 
+## Decision B | Documentation checks
+
+The Linux results above belong to the pinned baseline. The revision is confined to docs/phase2b5 relative to both the baseline and 817e46385210aa24185c8902706f1c2c4c3d38a0. No repeat regression run, changed application, test, migration or configuration. No financial operation, SCFE database, conversion, customer data or Windows run.
+
+|Check performed|Review result|
+|---|---|
+|Scope and dependencies|Compared AGENTS.md, Phase 2B.0 design 08 and plan 14 (T09, T10, T15), Phase 2B.4.1 deferred contract, SCFD guards, identity, chart, release and journal sources with both matrices. The [inspection record](IMPLEMENTATION_REPORT.md) identifies the files. The original 109 accounting triggers remain byte-identical in the projection. Only three SCFD candidate freezes have proposed substitutions. Inverse and import coverage stays limited to protected refusals and the retained v7 regressions.|
+|Predecessor|Reproduced A and B catalog hashes from the existing definitions in empty memory stores and matched the pinned SCFD release inventory and digest. Checked all 150 proposed FK column lists and types against parent PK or UNIQUE keys, using PRAGMA metadata for 101 SCFD targets and literal definitions for 49 proposed targets.|
+|[SQL review](SCHEMA_SQL_REVIEW.md)|SQLite 3.53.1 EXPLAIN only for 135 definitions. Used disposable column-name stubs for indexes and triggers. Checked completeness, unchanged schema version, emitted catalog text, trigger column references and implicit names. Counted 27 tables, 16 explicit indexes, 89 added triggers and three substitutions. No proposed DDL installed. No claim about live guard execution, deferred commit behavior or predicate correctness.|
+|[Object inventory](SCHEMA_OBJECTS.csv)|452 projected A objects and 5 retained B objects. Checked unique names per store, retained SQL, 63 new implicit indexes and the ordered catalog hashes against the [manifest](SCHEMA_MANIFEST.md). The joint hash is predicted only.|
+|Authority and events|45 unique enforcement rows and 99 distinct event or route rows with consistent CSV widths. All 56 original kinds covered. Compared the embedded actions, P28 subtypes, P31, P33 and P38 with the event grants, the four fixed roles and 44 catalog entries. Checked 211 and 404 as seed detail accounts outside REVIEW and 404 as mandatory-party.|
+|Delivery|Checked local links, P identifiers, artifact hashes and Git whitespace. The unsigned inventory covers the other 19 files. No executable or installed digest is supplied.|
+
+After approval, exercise [all four role cases](INDEPENDENT_ACCOUNTING_CONTROLS.md), [historic dispositions and clean cycle](HISTORICAL_ADOPTION.md) and [custody fault cases](DEVELOPMENT_CUSTODY.md). Separately challenge duplicate NULL-party positions, two current observations, ambiguous reused IDs, dangling deferred references, missing rowids, expired and rejected requests, extra or missing effects, substituted snapshots and unauthorized detail disclosure. Check both immediate refusal and mandatory transaction rollback as appropriate. These are pending acceptance cases.
+
 ## Required after approval only
 
 Repeat all five commands with no weakened expectations or new XFAIL, skipped case or XPASS. Run the full inherited phase2b1, phase2b2a/b/c, phase2b3, phase2b4 and phase2b4_1 tests plus new focused suites. Exercise UI, direct API, independent SQLite and competing processes. For every refusal compare before/after rows, audit groups, numbers, sqlite_sequence, control/decision facts, authorization and privacy of output. Expect only authorized operational failure evidence.

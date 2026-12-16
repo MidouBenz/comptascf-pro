@@ -22,11 +22,11 @@ checkpoint.published,carry,journal_store,offline dual custody,installation or se
 clock.regression,carry,Authentication,internal observation,installation or self,observation,B safe outcome only,none,T04 T06
 company.choices,carry,Authorization.choices,company.list_select,active memberships,read,B scoped release only,none,T01 T05
 directory.view,carry,Administration.overview,security.history_view,global,read,B scoped release only,none,T01 T05
-draft.create,conditional,Rehearsal.create,draft.create,company + open year,voucher,P12,P12,T04 T05 T09
-draft.delete,conditional,Rehearsal.delete,draft.delete,company + open year,voucher,P14,P14,T04 T05 T09
-draft.edit,conditional,Rehearsal.edit,draft.edit,company + open year,voucher,P13,P13,T04 T05 T09
+draft.create,conditional,Rehearsal.create,draft.create,company + open year,voucher,P12 plus internal controls under same operation,P12,T04 T05 T09
+draft.delete,conditional,Rehearsal.delete,draft.delete,company + open year,voucher,P14 plus internal controls under same operation,P14,T04 T05 T09
+draft.edit,conditional,Rehearsal.edit,draft.edit,company + open year,voucher,P13 plus internal controls under same operation,P13,T04 T05 T09
 enrollment.first,prefix only,journal.upgrade,offline dual custody,installation or self,v1,verify historical record only,none,T15
-entry.validate,conditional,Rehearsal.validate_entry,entry.validate,company + open year,voucher,P15,P15,T04 T05 T09
+entry.validate,conditional,Rehearsal.validate_entry,entry.validate,company + open year,voucher,P15 plus internal controls under same operation,P15,T04 T05 T09
 evidence.gap,carry,Authentication,internal observation,installation or self,observation,B safe outcome only,none,T04 T06
 journal.company,carry,Consultation.view,audit.view,company,read,B scoped release only,none,T01 T05
 journal.security,carry,Consultation.view,security.history_view,global,read,B scoped release only,none,T01 T05
@@ -56,29 +56,29 @@ step_up.denied,carry,Authentication,credential.change_lock_logout,installation o
 step_up.succeeded,carry,Authentication,credential.change_lock_logout,installation or self,observation,B safe outcome only,none,T04 T06
 trial.balance,carry,Rehearsal.trial_totals,books.statements_g50_view,company + one or two years,read,B scoped release only,none,T01 T05
 migration.scfe,conditional,P43,offline dual custody,installation,conversion,P43,none,T15
-governance.request,conditional,P22,target conjunction,target,decision,request,none,T04
-governance.reject,conditional,P23,target conjunction,target,decision,rejection,none,T04
+governance.request,conditional,P22,target conjunction,company for chart otherwise source year,decision,request,none,T04
+governance.reject,conditional,P23,target conjunction,company for chart otherwise source year,decision,rejection,none,T04
 chart.adopt,conditional,P24,account.journal_configure_seed,company,decision,P24,none,T08
-schedule.adopt,conditional,P25,P25,year,decision,P25,none,T09
-period.restrict,conditional,P26,period.restrict_release,year,decision,P26,none,T09
-period.release,conditional,P27,period.restrict_release,year,decision,P27,none,T09
-period.resolve_edit,conditional,P28,period.adjust and draft.edit,year,resolution,P28 edit,P13,T09
-period.resolve_delete,conditional,P28,period.adjust and draft.delete,year,resolution,P28 delete,P14,T09
-period.resolve_validate,conditional,P28,period.adjust and entry.validate,year,resolution,P28 validation,P15,T09
-clearance.decide,conditional,P30,P30,year,decision,P30,none,T10
-period.finalize,conditional,P31,period.finalize,year,decision,P31,none,T10
-year.close,conditional,P33,P33,source then destination,rollover,P33-P36,P33,T10
-control.run,conditional,P38,P38,year,control,review run,none,T10
+schedule.adopt,conditional,P25,year.create_preflight company and period.restrict_release year,year,decision,P25,none,T09
+period.restrict,conditional,P26,period.restrict_release,year,decision,P26 plus internal controls under same operation,none,T09
+period.release,conditional,P27,period.restrict_release,year,decision,P27 plus internal controls under same operation,none,T09
+period.resolve_edit,conditional,P28,period.adjust and draft.edit,year,resolution,P28 edit plus internal controls under same operation,P13,T09
+period.resolve_delete,conditional,P28,period.adjust and draft.delete,year,resolution,P28 delete plus internal controls under same operation,P14,T09
+period.resolve_validate,conditional,P28,period.adjust and entry.validate,year,resolution,P28 validation plus internal controls under same operation,P15,T09
+clearance.decide,conditional,P30,period.finalize and entry.view year,year,decision,P30 plus internal controls under same operation,none,T10
+period.finalize,conditional,P31,period.finalize AND books.statements_g50_view AND entry.view for source year,year,decision,P31 plus internal controls under same operation,none,T10
+year.close,conditional,P33,year.create_preflight company AND year.close and books.statements_g50_view and entry.view source year AND period.restrict_release successor year,source then destination,rollover,P33-P36 plus internal controls under same operation,P33,T10
+control.run,conditional,P38,period.finalize AND books.statements_g50_view AND entry.view for same year,year,control,standalone review run and comparisons only,none,T10
 period.view,conditional,schedule and draft counts,entry.view,year,projection,schedule state and qualifications,none,T09
-governance.view,conditional,request review,target conjunction,target,projection,scoped proposal,none,T04
+governance.view,conditional,request review,target conjunction,company for chart otherwise source year,projection,scoped proposal,none,T04
 control.view,conditional,independent comparison,books.statements_g50_view and entry.view,year,projection,results and differences,none,T10
 monthly.view,conditional,P39,P39,year,projection,month edition proof,none,T10
 monthly.source,conditional,P39,P39,year,projection,ordered source keys,none,T10
 opening.view,conditional,P39,P39 on both years,source then destination,projection,contributors and unresolved evidence,none,T10
-closing.reminder,conditional,P32,P32,year,projection,attempt and reminder version,none,T10
-closing.preflight,conditional,P32,P32,year,projection,acknowledgment and plan digest,none,T10
-closing.copy,conditional,P33,dual custody and P33,year,copy,verified matched copy,none,T10 T15
-control.incident,conditional,P38,mandatory integrity response,year,incident,hold and retained failure proof,none,T06 T10
+closing.reminder,conditional,P32,year.create_preflight company plus year.close and books.statements_g50_view and entry.view year,year,projection,attempt and reminder version,none,T10
+closing.preflight,conditional,P32,year.create_preflight company plus year.close and books.statements_g50_view and entry.view year,year,projection,acknowledgment and plan digest,none,T10
+closing.copy,conditional,P33,dual custody plus P33 scoped authorization,source year,copy,verified matched copy,none,T10 T15
+control.incident,conditional,internal integrity response,system only on verified failure,year,incident,hold and retained failure proof,none,T06 T10
 excel.template,deny,P19,none,any,refusal,no separate command,none,T02 T09 T15
 excel.preview,deny,P19,none,any,refusal,no separate command,none,T02 T09 T15
 excel.cancel,deny,P19,none,any,refusal,no separate command,none,T02 T09 T15
@@ -89,10 +89,10 @@ report.export,deny,P40,none,any,refusal,no separate command,none,T02 T09 T15
 report.issue,deny,P40,none,any,refusal,no separate command,none,T02 T09 T15
 report.reissue,deny,P40,none,any,refusal,no separate command,none,T02 T09 T15
 inspection.release,deny,P40,none,any,refusal,no separate command,none,T02 T09 T15
-closing.opening,deny,P34,none,any,refusal,no separate command,none,T02 T09 T15
+closing.opening,deny,P34,none,any,refusal,standalone denied - generated AN under P33 only,none,T02 T09 T15
 posting.direct,deny,P11,none,any,refusal,no separate command,none,T02 T09 T15
 entry.reverse,deny,P18,none,any,refusal,no separate command,none,T02 T09 T15
-period.adjust,deny,P29,none,any,refusal,no separate command,none,T02 T09 T15
+period.adjust,deny,P29,none,any,refusal,standalone denied - only P28 named resolutions,none,T02 T09 T15
 year.toggle,deny,P06,none,any,refusal,no separate command,none,T02 T09 T15
 master.write,deny,P07-P09,none,any,refusal,no separate command,none,T02 T09 T15
 opening.manual,deny,P37,none,any,refusal,no separate command,none,T02 T09 T15

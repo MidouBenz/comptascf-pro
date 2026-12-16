@@ -1,6 +1,10 @@
-# Phase 2B.5 | Initial review checkpoint
+# Phase 2B.5 | Contract revision B
 
 **Only the [joint specification](JOINT_V9_PERSISTENCE_CONTRACT.md) is proposed.** The code, v7 production schema, v8 candidates, source inventory, fixtures and tests remain unchanged. No execution authority, approved successor hash, signed successor, accounting certification, Windows acceptance or gap closure.
+
+## Review disposition
+
+Revision B continues proposal 817e46385210aa24185c8902706f1c2c4c3d38a0 on its existing branch. Changes are confined to this documentation directory. The [validation report](VALIDATION_REPORT.md) separates document checks from the original regression. [Development custody](DEVELOPMENT_CUSTODY.md), [historical adoption](HISTORICAL_ADOPTION.md) and [control permissions](INDEPENDENT_ACCOUNTING_CONTROLS.md) resolve the three policy dependencies without granting execution. Protected Excel, inverse posting, general adjustments, manual openings and corrections, master mutations, definitive issue and production activation remain frozen. Operational coverage is partial. No gap is closed.
 
 ## Repository verification and inspection
 
@@ -34,6 +38,6 @@ Read AGENTS.md and requirements.txt. Review references below are pinned to that 
 |G33|[Monthly projection](MONTHLY_CENTRALIZATION_CONTRACT.md), P39|T10 draft perimeter, AN bridge and edition history|
 |G34|P39–40 and monthly evidence contract|T10 provisional proof, T13 future issue and reissue, later archive and output work|
 
-Cross-checks cover the 45 writer and enforcement rows, 99 journal/denial rows (all 56 predecessor event kinds, 24 new conditional kinds and 19 additional denied routes), 27 proposed table keys, named index columns, local document links and artifact hashes. They check the proposal structurally. SQL and runtime verification remain pending.
+Cross-checks cover the 45 writer and enforcement rows, 99 journal/denial rows (all 56 predecessor event kinds, 24 new conditional kinds and 19 additional denied routes), 27 proposed table keys, named index columns, local document links and artifact hashes. They check the proposal structurally. SQL checks were limited to EXPLAIN and structural comparisons. Execution and runtime verification remain pending.
 
-The [release inventory](RELEASE_INVENTORY.json) is an unsigned checkpoint inventory only. It hashes the other proposal files using SHA-256 on LF-normalized bytes and pins the reproduced predecessor inventory. No SCFE executable or actual SQL manifest is claimed. Keep the PR in draft and await independent supervisor and explicit owner approval on this branch.
+The [release inventory](RELEASE_INVENTORY.json) is an unsigned checkpoint inventory only. It hashes the other proposal files using SHA-256 on LF-normalized bytes and pins the reproduced predecessor inventory. The [literal SQL](SCHEMA_SQL_REVIEW.md) and [predicted catalog](SCHEMA_OBJECTS.csv) are review material only. No installed SCFE schema, executable release or actual successor fingerprint is claimed. Keep the PR in draft and await independent supervisor and explicit owner approval on this branch.
